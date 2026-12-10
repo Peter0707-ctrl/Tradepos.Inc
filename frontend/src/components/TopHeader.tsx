@@ -13,16 +13,23 @@ import {
   LogOut,
   Settings,
   Lock,
-  Download
+  Download,
+  Menu
 } from "lucide-react";
 
 interface TopHeaderProps {
   pageTitle: string;
   onNavigate: (module: string) => void;
   onLogout: () => void;
+  onOpenMobileMenu?: () => void;
 }
 
-export const TopHeader: React.FC<TopHeaderProps> = ({ pageTitle, onNavigate, onLogout }) => {
+export const TopHeader: React.FC<TopHeaderProps> = ({
+  pageTitle,
+  onNavigate,
+  onLogout,
+  onOpenMobileMenu,
+}) => {
   const {
     user,
     language,
@@ -118,10 +125,20 @@ export const TopHeader: React.FC<TopHeaderProps> = ({ pageTitle, onNavigate, onL
 
   return (
     <>
-      <header className="h-16 bg-[#F4F7EE] border-b border-[#D8E6CC] px-4 lg:px-6 flex items-center justify-between z-30 select-none shadow-xs">
-        {/* Left: Dynamic Page Title */}
-        <div className="flex items-center gap-2.5 min-w-0">
-          <h1 className="text-sm sm:text-base lg:text-xl font-black text-[#17260A] tracking-tight truncate max-w-[200px] sm:max-w-[420px] lg:max-w-none">
+      <header className="h-14 sm:h-16 bg-[#F4F7EE] border-b border-[#D8E6CC] px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 z-30 select-none shadow-xs shrink-0">
+        {/* Left: Mobile Hamburger Menu Button + Dynamic Page Title */}
+        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
+          {onOpenMobileMenu && (
+            <button
+              type="button"
+              onClick={onOpenMobileMenu}
+              className="md:hidden w-9 h-9 rounded-xl bg-white border border-[#D5E5C4] hover:bg-[#E1FFAC] flex items-center justify-center text-[#182C08] shadow-xs transition shrink-0 cursor-pointer"
+              aria-label={language === "sw" ? "Fungua Menu ya Pembeni" : "Open Side Menu"}
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+          )}
+          <h1 className="text-sm sm:text-base lg:text-xl font-black text-[#17260A] tracking-tight truncate">
             {pageTitle}
           </h1>
           {isSuperAdmin && (

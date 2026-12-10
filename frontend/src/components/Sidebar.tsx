@@ -27,16 +27,25 @@ import {
   Building2,
   LifeBuoy,
   LayoutDashboard,
-  User
+  User,
+  X
 } from "lucide-react";
 
 interface SidebarProps {
   activeModule: string;
   setActiveModule: (mod: string) => void;
   onLogout: () => void;
+  isMobileOpen?: boolean;
+  onCloseMobile?: () => void;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ activeModule, setActiveModule, onLogout }) => {
+export const Sidebar: React.FC<SidebarProps> = ({
+  activeModule,
+  setActiveModule,
+  onLogout,
+  isMobileOpen = false,
+  onCloseMobile,
+}) => {
   const {
     user,
     t,
@@ -216,9 +225,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeModule, setActiveModule,
   const handleNavClick = (id: string) => {
     if (id === "ai-assistant") {
       setIsAiModalOpen(true);
+      onCloseMobile?.();
       return;
     }
     setActiveModule(id);
+    onCloseMobile?.();
   };
 
   const handleVerifyOwnerPin = (e: React.FormEvent) => {
@@ -236,6 +247,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeModule, setActiveModule,
     }
   };
 
+  const effectiveCollapsed = isMobileOpen ? false : collapsed;
+
   const renderNavItem = (item: { id: string; label: string; icon: any; badge?: string }) => {
     const Icon = item.icon;
     const isActive =
@@ -249,9 +262,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeModule, setActiveModule,
       <button
         key={item.id}
         onClick={() => handleNavClick(item.id)}
-        title={collapsed ? item.label : undefined}
+        title={effectiveCollapsed ? item.label : undefined}
         className={`w-full flex items-center ${
-          collapsed ? "justify-center px-2" : "justify-between px-3"
+          effectiveCollapsed ? "justify-center px-2" : "justify-between px-3"
         } py-2.5 rounded-xl text-xs font-bold transition duration-150 cursor-pointer ${
           isActive
             ? "bg-[#E1FFAC] text-[#162708] border border-[#A6DF52] shadow-xs font-black"
@@ -260,9 +273,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeModule, setActiveModule,
       >
         <div className="flex items-center gap-2.5 min-w-0">
           <Icon className={`w-4 h-4 shrink-0 ${isActive ? "text-[#1C3308]" : "text-[#556D49]"}`} />
-          {!collapsed && <span className="truncate">{item.label}</span>}
+          {!effectiveCollapsed && <span className="truncate">{item.label}</span>}
         </div>
-        {!collapsed && item.badge && (
+        {!effectiveCollapsed && item.badge && (
           <span className="text-[9px] font-black px-1.5 py-0.5 rounded-md bg-[#22390C] text-[#E1FFAC] shrink-0">
             {item.badge}
           </span>
@@ -273,56 +286,35 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeModule, setActiveModule,
 
   return (
     <>
+      {/* MOBILE DRAWER BACKDROP */}
+      {isMobileOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/50 backdrop-blur-[2px] md:hidden animate-fade-in"
+          onClick={() => onCloseMobile?.()}
+          aria-hidden="true"
+        />
+      )}
+
       <aside
-        className={`bg-[#F4F7EE] border-r border-[#D8E6CC] flex flex-col justify-between h-screen shrink-0 select-none shadow-xs transition-all duration-300 ${
-          collapsed ? "w-20" : "w-64"
-        }`}
+        className={`bg-[#F4F7EE] border-r border-[#D8E6CC] flex flex-col justify-between h-[100dvh] shrink-0 select-none shadow-xl md:shadow-xs transition-transform md:transition-all duration-300 fixed inset-y-0 left-0 z-50 md:static md:translate-x-0 ${
+          isMobileOpen ? "translate-x-0 w-72 max-w-[85vw]" : "-translate-x-full md:translate-x-0"
+        } ${effectiveCollapsed ? "md:w-20" : "md:w-64"}`}
       >
         {/* Brand & Collapse Header */}
-        <div>
-          <div className="p-4 border-b border-[#D8E6CC] flex items-center justify-between">
-            {!collapsed ? (
-              <div className="flex items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setActiveModule("profile")}
-                  className={`w-9 h-9 rounded-xl ${
-                    isSuperAdmin
-                      ? "bg-[#1B2F09] border border-[#8ECE28] text-[#E1FFAC]"
-                      : "bg-[#E1FFAC] border border-[#A6DF52] text-[#182C08]"
-                  } flex items-center justify-center shadow-xs overflow-hidden cursor-pointer hover:ring-2 hover:ring-[#8ECE28] transition shrink-0`}
-                  title={user?.name || (language === "sw" ? "Wasifu & Picha" : "Profile & Picture")}
-                >
-                  {user?.avatar ? (
-                    <img src={user.avatar} alt={user.name} className="w-full h-full object-cover" />
-                  ) : isSuperAdmin ? (
-                    <ShieldAlert className="w-5 h-5" />
-                  ) : (
-                    <ShoppingBag className="w-5 h-5" />
-                  )}
-                </button>
-                <div className="truncate">
-                  <h2 className="text-sm font-black text-[#152508] tracking-tight truncate">
-                    {isSuperAdmin ? "TradePOS Cloud" : "TradePOS"}
-                  </h2>
-                  <span className="text-[10px] font-bold text-[#556D48] uppercase tracking-wider block truncate">
-                    {isSuperAdmin
-                      ? "Super Admin (ROOT)"
-                      : isOwner
-                      ? language === "sw" ? "Mwenye Duka" : "Store Owner"
-                      : `${language === "sw" ? "Muuzaji" : "Cashier"}: ${user?.name}`}
-                  </span>
-                </div>
-              </div>
-            ) : (
+        <div className="p-4 border-b border-[#D8E6CC] flex items-center justify-between shrink-0">
+          {!effectiveCollapsed ? (
+            <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
-                onClick={() => setActiveModule("profile")}
+                onClick={() => {
+                  setActiveModule("profile");
+                  onCloseMobile?.();
+                }}
                 className={`w-9 h-9 rounded-xl ${
                   isSuperAdmin
                     ? "bg-[#1B2F09] border border-[#8ECE28] text-[#E1FFAC]"
                     : "bg-[#E1FFAC] border border-[#A6DF52] text-[#182C08]"
-                } flex items-center justify-center mx-auto shadow-xs overflow-hidden cursor-pointer hover:ring-2 hover:ring-[#8ECE28] transition`}
+                } flex items-center justify-center shadow-xs overflow-hidden cursor-pointer hover:ring-2 hover:ring-[#8ECE28] transition shrink-0`}
                 title={user?.name || (language === "sw" ? "Wasifu & Picha" : "Profile & Picture")}
               >
                 {user?.avatar ? (
@@ -333,63 +325,105 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeModule, setActiveModule,
                   <ShoppingBag className="w-5 h-5" />
                 )}
               </button>
-            )}
-
+              <div className="truncate">
+                <h2 className="text-sm font-black text-[#152508] tracking-tight truncate">
+                  {isSuperAdmin ? "TradePOS Cloud" : "TradePOS"}
+                </h2>
+                <span className="text-[10px] font-bold text-[#556D48] uppercase tracking-wider block truncate">
+                  {isSuperAdmin
+                    ? "Super Admin (ROOT)"
+                    : isOwner
+                    ? language === "sw" ? "Mwenye Duka" : "Store Owner"
+                    : `${language === "sw" ? "Muuzaji" : "Cashier"}: ${user?.name}`}
+                </span>
+              </div>
+            </div>
+          ) : (
             <button
-              onClick={() => setCollapsed(!collapsed)}
-              className="w-7 h-7 rounded-lg bg-white border border-[#D5E5C4] hover:bg-[#F2F7EB] flex items-center justify-center text-[#3B5424] transition hidden md:flex"
-              title={collapsed ? "Expand Sidebar" : "Collapse Sidebar"}
+              type="button"
+              onClick={() => setActiveModule("profile")}
+              className={`w-9 h-9 rounded-xl ${
+                isSuperAdmin
+                  ? "bg-[#1B2F09] border border-[#8ECE28] text-[#E1FFAC]"
+                  : "bg-[#E1FFAC] border border-[#A6DF52] text-[#182C08]"
+              } flex items-center justify-center mx-auto shadow-xs overflow-hidden cursor-pointer hover:ring-2 hover:ring-[#8ECE28] transition`}
+              title={user?.name || (language === "sw" ? "Wasifu & Picha" : "Profile & Picture")}
             >
-              {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+              {user?.avatar ? (
+                <img src={user.avatar} alt={user.name} className="w-full h-full object-cover" />
+              ) : isSuperAdmin ? (
+                <ShieldAlert className="w-5 h-5" />
+              ) : (
+                <ShoppingBag className="w-5 h-5" />
+              )}
             </button>
-          </div>
+          )}
 
-          {/* Scrollable Navigation Items */}
-          <div className="overflow-y-auto max-h-[calc(100vh-230px)] p-2.5 space-y-1">
-            {isSuperAdmin ? (
-              <>
-                <div className="px-2 py-1 text-[10px] font-extrabold text-[#4E683D] uppercase tracking-wider">
-                  {!collapsed ? (language === "sw" ? "USIMAMIZI WA JUKWAA (SAAS)" : "PLATFORM MANAGEMENT") : "•"}
-                </div>
-                {superAdminNav.map(renderNavItem)}
-              </>
-            ) : (
-              <>
-                <div className="px-2 py-1 text-[10px] font-extrabold text-[#4E683D] uppercase tracking-wider">
-                  {!collapsed
-                    ? isOwner
-                      ? language === "sw"
-                        ? "Mtiririko wa Biashara (Owner)"
-                        : "Owner Business Workflow"
-                      : language === "sw"
-                      ? "Sehemu za Muuzaji Kila Siku"
-                      : "Seller Daily Tasks"
-                    : "•"}
-                </div>
-                {mainDailyWorkflowNav.map(renderNavItem)}
+          {/* Desktop Collapse Button */}
+          <button
+            onClick={() => setCollapsed(!collapsed)}
+            className="w-7 h-7 rounded-lg bg-white border border-[#D5E5C4] hover:bg-[#F2F7EB] flex items-center justify-center text-[#3B5424] transition hidden md:flex shrink-0 cursor-pointer"
+            title={collapsed ? "Expand Sidebar" : "Collapse Sidebar"}
+          >
+            {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+          </button>
 
-                {isOwner && (
-                  <>
-                    <div className="pt-2 px-2 pb-1 text-[10px] font-extrabold text-[#6E8560] uppercase tracking-wider border-t border-[#DDE9D1] mt-2">
-                      {!collapsed ? (language === "sw" ? "Usimamizi wa Boss" : "Owner Management") : "•"}
-                    </div>
-                    {lowUsageNav.map(renderNavItem)}
-                  </>
-                )}
-              </>
-            )}
-          </div>
+          {/* Mobile Close Button */}
+          <button
+            onClick={() => onCloseMobile?.()}
+            className="w-8 h-8 rounded-xl bg-white border border-[#D5E5C4] hover:bg-[#E1FFAC] flex items-center justify-center text-[#182C08] transition md:hidden shrink-0 cursor-pointer"
+            aria-label="Close Menu"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Scrollable Navigation Items */}
+        <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-1">
+          {isSuperAdmin ? (
+            <>
+              <div className="px-2 py-1 text-[10px] font-extrabold text-[#4E683D] uppercase tracking-wider">
+                {!effectiveCollapsed ? (language === "sw" ? "USIMAMIZI WA JUKWAA (SAAS)" : "PLATFORM MANAGEMENT") : "•"}
+              </div>
+              {superAdminNav.map(renderNavItem)}
+            </>
+          ) : (
+            <>
+              <div className="px-2 py-1 text-[10px] font-extrabold text-[#4E683D] uppercase tracking-wider">
+                {!effectiveCollapsed
+                  ? isOwner
+                    ? language === "sw"
+                      ? "Mtiririko wa Biashara (Owner)"
+                      : "Owner Business Workflow"
+                    : language === "sw"
+                    ? "Sehemu za Muuzaji Kila Siku"
+                    : "Seller Daily Tasks"
+                  : "•"}
+              </div>
+              {mainDailyWorkflowNav.map(renderNavItem)}
+
+              {isOwner && (
+                <>
+                  <div className="pt-2 px-2 pb-1 text-[10px] font-extrabold text-[#6E8560] uppercase tracking-wider border-t border-[#DDE9D1] mt-2">
+                    {!effectiveCollapsed ? (language === "sw" ? "Usimamizi wa Boss" : "Owner Management") : "•"}
+                  </div>
+                  {lowUsageNav.map(renderNavItem)}
+                </>
+              )}
+            </>
+          )}
         </div>
 
         {/* Footer Controls: Funga Mauzo ya Siku + Protected Switch Owner/Staff & Logout */}
-        <div className="p-3 border-t border-[#D8E6CC] bg-[#EDF3E4] space-y-1.5">
-          {!isSuperAdmin && !collapsed && (
+        <div className="p-3 border-t border-[#D8E6CC] bg-[#EDF3E4] space-y-1.5 shrink-0 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+          {!isSuperAdmin && !effectiveCollapsed && (
             <>
               {/* Quick "Funga Mauzo ya Siku" button so Seller/Owner can end the day and auto-send to Boss */}
               {!isDayClosed ? (
                 <button
                   onClick={() => {
                     closeDayAndSendToBoss();
+                    onCloseMobile?.();
                   }}
                   className="w-full flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl text-[11px] font-black bg-[#1B2F09] hover:bg-[#26420D] text-[#E1FFAC] border border-[#8ECE28] transition cursor-pointer shadow-xs"
                 >
@@ -401,6 +435,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeModule, setActiveModule,
                   onClick={() => {
                     startNewDay();
                     setActiveModule("sales");
+                    onCloseMobile?.();
                   }}
                   className="w-full flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl text-[11px] font-black bg-emerald-700 hover:bg-emerald-800 text-white transition cursor-pointer shadow-xs"
                 >
@@ -419,10 +454,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeModule, setActiveModule,
                     } else {
                       setActiveModule("employees");
                     }
+                    onCloseMobile?.();
                   } else {
                     setPinInput("");
                     setPinError("");
                     setIsPinModalOpen(true);
+                    onCloseMobile?.();
                   }
                 }}
                 className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-black bg-white hover:bg-[#E1FFAC] text-[#182C08] border border-[#C6DDA8] transition cursor-pointer"
@@ -446,14 +483,17 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeModule, setActiveModule,
           )}
 
           <button
-            onClick={onLogout}
-            title={collapsed ? (language === "sw" ? "Toka Nje" : "Sign Out") : undefined}
+            onClick={() => {
+              onCloseMobile?.();
+              onLogout();
+            }}
+            title={effectiveCollapsed ? (language === "sw" ? "Toka Nje" : "Sign Out") : undefined}
             className={`w-full flex items-center ${
-              collapsed ? "justify-center" : "gap-2.5 px-3"
+              effectiveCollapsed ? "justify-center" : "gap-2.5 px-3"
             } py-2.5 rounded-xl text-xs font-bold text-rose-700 hover:bg-rose-50 border border-rose-200/50 transition cursor-pointer`}
           >
             <LogOut className="w-4 h-4 shrink-0" />
-            {!collapsed && <span>{language === "sw" ? "Toka Kwenye Mfumo" : "Sign Out"}</span>}
+            {!effectiveCollapsed && <span>{language === "sw" ? "Toka Kwenye Mfumo" : "Sign Out"}</span>}
           </button>
         </div>
       </aside>

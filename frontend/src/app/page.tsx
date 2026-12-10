@@ -126,7 +126,7 @@ function MainApp() {
 
   const [showSplash, setShowSplash] = useState(true);
   const [authModal, setAuthModal] = useState<"login" | "register" | null>(null);
-  const [isMobileMoreOpen, setIsMobileMoreOpen] = useState<boolean>(false);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
 
   // If already logged in, skip splash screen directly
   React.useEffect(() => {
@@ -246,18 +246,19 @@ function MainApp() {
         />
       ) : (
         /* ===================== LOGGED-IN PROFESSIONAL BUSINESS MANAGEMENT OS ===================== */
-        <div className="flex h-screen overflow-hidden bg-transparent">
-          {/* DESKTOP FIXED SIDEBAR */}
-          <div className="hidden md:flex">
-            <Sidebar
-              activeModule={effectiveModule}
-              setActiveModule={setActiveModule}
-              onLogout={() => {
-                logoutUser();
-                setView("landing");
-              }}
-            />
-          </div>
+        <div className="flex h-[100dvh] overflow-hidden bg-transparent">
+          {/* RESPONSIVE SIDEBAR (DESKTOP FIXED + MOBILE SLIDE-OVER DRAWER) */}
+          <Sidebar
+            activeModule={effectiveModule}
+            setActiveModule={setActiveModule}
+            isMobileOpen={isMobileMenuOpen}
+            onCloseMobile={() => setIsMobileMenuOpen(false)}
+            onLogout={() => {
+              setIsMobileMenuOpen(false);
+              logoutUser();
+              setView("landing");
+            }}
+          />
 
           {/* MAIN BUSINESS WORKSPACE CONTAINER */}
           <div className="flex-1 flex flex-col h-full min-w-0 overflow-hidden bg-[#F4F7EE]/95">
@@ -285,7 +286,9 @@ function MainApp() {
             <TopHeader
               pageTitle={getModuleTitle(effectiveModule)}
               onNavigate={(mod) => setActiveModule(mod)}
+              onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
               onLogout={() => {
+                setIsMobileMenuOpen(false);
                 logoutUser();
                 setView("landing");
               }}
@@ -339,7 +342,7 @@ function MainApp() {
             {!isSuperAdmin && (
               <button
                 onClick={() => setIsAiModalOpen(true)}
-                className="fixed bottom-16 md:bottom-6 right-6 z-40 px-4 py-2.5 rounded-2xl bg-[#1B2F09] text-[#E1FFAC] font-black text-xs shadow-xl border-2 border-[#A6DF52] flex items-center gap-2 hover:scale-105 active:scale-95 transition"
+                className="fixed bottom-20 md:bottom-6 right-4 md:right-6 z-30 px-3.5 sm:px-4 py-2.5 rounded-2xl bg-[#1B2F09] text-[#E1FFAC] font-black text-xs shadow-xl border-2 border-[#A6DF52] flex items-center gap-2 hover:scale-105 active:scale-95 transition cursor-pointer"
               >
                 <Sparkles className="w-4 h-4 text-[#E1FFAC]" />
                 <span>Ask AI</span>
@@ -347,13 +350,13 @@ function MainApp() {
             )}
 
             {/* MOBILE BOTTOM NAVIGATION BAR */}
-            <div className="md:hidden h-14 bg-white border-t border-[#D8E6CC] px-2 flex items-center justify-around z-30 shrink-0">
+            <div className="md:hidden min-h-14 pb-[env(safe-area-inset-bottom)] bg-white border-t border-[#D8E6CC] px-1.5 py-1.5 flex items-center justify-around z-30 shrink-0 shadow-[0_-2px_10px_rgba(0,0,0,0.04)]">
               {isSuperAdmin ? (
                 <>
                   <button
                     onClick={() => setActiveModule("admin-dashboard")}
-                    className={`flex flex-col items-center text-[10px] font-bold ${
-                      effectiveModule === "admin-dashboard" || effectiveModule === "dashboard" ? "text-[#1C350A] font-black" : "text-[#627956]"
+                    className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-bold ${
+                      effectiveModule === "admin-dashboard" || effectiveModule === "dashboard" ? "text-[#1C350A] font-black bg-[#E1FFAC]/60" : "text-[#627956]"
                     }`}
                   >
                     <LayoutDashboard className="w-4 h-4" />
@@ -361,47 +364,45 @@ function MainApp() {
                   </button>
                   <button
                     onClick={() => setActiveModule("super-admin")}
-                    className={`flex flex-col items-center text-[10px] font-bold ${
-                      effectiveModule === "super-admin" || effectiveModule === "admin-tenants" ? "text-[#1C350A] font-black" : "text-[#627956]"
+                    className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-bold ${
+                      effectiveModule === "super-admin" || effectiveModule === "admin-tenants" ? "text-[#1C350A] font-black bg-[#E1FFAC]/60" : "text-[#627956]"
                     }`}
                   >
                     <Building2 className="w-4 h-4" />
                     <span>{language === "sw" ? "Maduka" : "Stores"}</span>
                   </button>
                   <button
-                    onClick={() => setActiveModule("audit-logs")}
-                    className={`flex flex-col items-center text-[10px] font-bold ${
-                      effectiveModule === "audit-logs" ? "text-[#1C350A] font-black" : "text-[#627956]"
+                    onClick={() => setActiveModule("admin-users")}
+                    className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-bold ${
+                      effectiveModule === "admin-users" ? "text-[#1C350A] font-black bg-[#E1FFAC]/60" : "text-[#627956]"
                     }`}
                   >
-                    <Activity className="w-4 h-4" />
-                    <span>{language === "sw" ? "Audit" : "Logs"}</span>
+                    <Users className="w-4 h-4" />
+                    <span>{language === "sw" ? "Watumiaji" : "Users"}</span>
                   </button>
                   <button
                     onClick={() => setActiveModule("notifications")}
-                    className={`flex flex-col items-center text-[10px] font-bold ${
-                      effectiveModule === "notifications" ? "text-[#1C350A] font-black" : "text-[#627956]"
+                    className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-bold ${
+                      effectiveModule === "notifications" ? "text-[#1C350A] font-black bg-[#E1FFAC]/60" : "text-[#627956]"
                     }`}
                   >
                     <Bell className="w-4 h-4" />
                     <span>{language === "sw" ? "Taarifa" : "Notifs"}</span>
                   </button>
                   <button
-                    onClick={() => setActiveModule("settings")}
-                    className={`flex flex-col items-center text-[10px] font-bold ${
-                      effectiveModule === "settings" ? "text-[#1C350A] font-black" : "text-[#627956]"
-                    }`}
+                    onClick={() => setIsMobileMenuOpen(true)}
+                    className="flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-bold text-[#1C350A]"
                   >
-                    <Settings className="w-4 h-4" />
-                    <span>{language === "sw" ? "Mfumo" : "Settings"}</span>
+                    <MoreHorizontal className="w-4 h-4" />
+                    <span>{language === "sw" ? "Menu Zote" : "All Menu"}</span>
                   </button>
                 </>
               ) : (
                 <>
                   <button
                     onClick={() => setActiveModule("dashboard")}
-                    className={`flex flex-col items-center text-[10px] font-bold ${
-                      effectiveModule === "dashboard" ? "text-[#1C350A] font-black" : "text-[#627956]"
+                    className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-bold ${
+                      effectiveModule === "dashboard" ? "text-[#1C350A] font-black bg-[#E1FFAC]/60" : "text-[#627956]"
                     }`}
                   >
                     <Store className="w-4 h-4" />
@@ -410,8 +411,8 @@ function MainApp() {
 
                   <button
                     onClick={() => setActiveModule("sales")}
-                    className={`flex flex-col items-center text-[10px] font-bold ${
-                      effectiveModule === "sales" ? "text-[#1C350A] font-black" : "text-[#627956]"
+                    className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-bold ${
+                      effectiveModule === "sales" ? "text-[#1C350A] font-black bg-[#E1FFAC]/60" : "text-[#627956]"
                     }`}
                   >
                     <ShoppingBag className="w-4 h-4" />
@@ -420,8 +421,8 @@ function MainApp() {
 
                   <button
                     onClick={() => setActiveModule("expenses")}
-                    className={`flex flex-col items-center text-[10px] font-bold ${
-                      effectiveModule === "expenses" ? "text-[#1C350A] font-black" : "text-[#627956]"
+                    className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-bold ${
+                      effectiveModule === "expenses" ? "text-[#1C350A] font-black bg-[#E1FFAC]/60" : "text-[#627956]"
                     }`}
                   >
                     <DollarSign className="w-4 h-4" />
@@ -430,8 +431,8 @@ function MainApp() {
 
                   <button
                     onClick={() => setActiveModule("inventory")}
-                    className={`flex flex-col items-center text-[10px] font-bold ${
-                      effectiveModule === "inventory" || effectiveModule === "products" ? "text-[#1C350A] font-black" : "text-[#627956]"
+                    className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-bold ${
+                      effectiveModule === "inventory" || effectiveModule === "products" ? "text-[#1C350A] font-black bg-[#E1FFAC]/60" : "text-[#627956]"
                     }`}
                   >
                     <Layers className="w-4 h-4" />
@@ -439,8 +440,8 @@ function MainApp() {
                   </button>
 
                   <button
-                    onClick={() => setIsMobileMoreOpen(true)}
-                    className="flex flex-col items-center text-[10px] font-bold text-[#627956]"
+                    onClick={() => setIsMobileMenuOpen(true)}
+                    className="flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-bold text-[#1C350A]"
                   >
                     <MoreHorizontal className="w-4 h-4" />
                     <span>{t.nav.allMenu}</span>
@@ -449,57 +450,6 @@ function MainApp() {
               )}
             </div>
           </div>
-
-          {/* MOBILE "MORE" DRAWER MODAL */}
-          {isMobileMoreOpen && !isSuperAdmin && (
-            <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-xs md:hidden">
-              <div className="w-full bg-white rounded-t-3xl p-5 border-t-2 border-[#BFE973] shadow-2xl max-h-[75vh] overflow-y-auto animate-slide-up">
-                <div className="flex items-center justify-between pb-3 border-b border-[#EDF4E4] mb-3">
-                  <h3 className="font-black text-sm text-[#162709]">{language === "sw" ? "Menu Zote" : "All Menus"}</h3>
-                  <button
-                    onClick={() => setIsMobileMoreOpen(false)}
-                    className="p-1.5 rounded-full bg-[#EDF3E6] text-[#334A23]"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2.5 text-center">
-                  {[
-                    { id: "sales", label: language === "sw" ? "Mauzo ya Leo" : "Today's Sales", icon: ShoppingBag },
-                    { id: "expenses", label: language === "sw" ? "Matumizi ya Leo" : "Today's Expenses", icon: DollarSign },
-                    { id: "inventory", label: language === "sw" ? "Stoo & Bidhaa" : "Store Stock", icon: Layers },
-                    { id: "deliveries", label: language === "sw" ? "Delivery" : "Deliveries", icon: Truck },
-                    { id: "customers", label: language === "sw" ? "Wateja & Madeni" : "Customers & Debts", icon: Users },
-                    ...(isOwner
-                      ? [
-                          { id: "cash-register", label: language === "sw" ? "Ripoti (Faida)" : "Reports (P&L)", icon: BarChart3 },
-                          { id: "employees", label: t.nav.employees, icon: UserCheck },
-                          { id: "settings", label: t.nav.settings, icon: Settings },
-                          { id: "subscription", label: t.nav.subscription, icon: CreditCard },
-                        ]
-                      : []),
-                    { id: "help", label: t.nav.help, icon: HelpCircle },
-                  ].map((it) => {
-                    const Icon = it.icon;
-                    return (
-                      <button
-                        key={it.id}
-                        onClick={() => {
-                          setIsMobileMoreOpen(false);
-                          setActiveModule(it.id);
-                        }}
-                        className="p-3 rounded-2xl bg-[#F8FAF4] hover:bg-[#E1FFAC] border border-[#D8E6CC] flex flex-col items-center gap-1.5 transition text-xs font-bold text-[#1C320A] active:scale-95"
-                      >
-                        <Icon className="w-5 h-5 text-[#395F12]" />
-                        <span className="truncate w-full">{it.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          )}
         </div>
       )}
     </div>
