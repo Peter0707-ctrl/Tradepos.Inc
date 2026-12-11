@@ -146,15 +146,16 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
         {/* Right Controls: Install App (PWA), Notifications, Help, Language, Profile */}
         <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-          {!isStandalone && !isSuperAdmin && (
+          {!isStandalone && (
             <button
               onClick={handleInstallPwa}
               disabled={isInstalling}
-              className="px-2.5 py-1.5 rounded-xl bg-[#E1FFAC] hover:bg-[#d2f88c] border border-[#9CE034] text-[#162709] text-xs font-black flex items-center gap-1.5 shadow-xs transition cursor-pointer disabled:opacity-60"
+              className="px-2 sm:px-2.5 py-1.5 rounded-xl bg-[#E1FFAC] hover:bg-[#d2f88c] border border-[#9CE034] text-[#162709] text-[11px] sm:text-xs font-black flex items-center gap-1 sm:gap-1.5 shadow-xs transition cursor-pointer disabled:opacity-60"
               title={language === "sw" ? "Pakua & Weka TradePOS App" : "Download & Install TradePOS App"}
             >
-              <Download className="w-3.5 h-3.5 text-[#1B2F09]" />
-              <span className="hidden md:inline">{language === "sw" ? "Pakua App" : "Download App"}</span>
+              <Download className="w-3.5 h-3.5 text-[#1B2F09] shrink-0" />
+              <span className="sm:hidden">App</span>
+              <span className="hidden sm:inline">{language === "sw" ? "Pakua App" : "Download App"}</span>
             </button>
           )}
 
