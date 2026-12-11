@@ -1,5 +1,5 @@
 // TradePOS Service Worker for Progressive Web App (PWA)
-const CACHE_NAME = 'tradepos-v2';
+const CACHE_NAME = 'tradepos-v3';
 
 const isLocalhost =
   self.location.hostname === 'localhost' ||
@@ -52,7 +52,9 @@ if (isLocalhost) {
 
   self.addEventListener('fetch', (event) => {
     if (event.request.method !== 'GET') return;
+    if (!event.request.url.startsWith(self.location.origin)) return;
     if (event.request.url.includes('/_next/webpack-hmr')) return;
+    if (event.request.url.includes('/api/')) return;
 
     event.respondWith(
       fetch(event.request)

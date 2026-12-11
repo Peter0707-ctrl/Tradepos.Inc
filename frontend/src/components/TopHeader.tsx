@@ -2,6 +2,7 @@
 
 import React, { useState, useRef, useEffect } from "react";
 import { useApp } from "@/context/AppContext";
+import { usePwaInstall } from "@/hooks/usePwaInstall";
 import {
   Bell,
   HelpCircle,
@@ -50,8 +51,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   const [pendingBossEmpId, setPendingBossEmpId] = useState<string | null>(null);
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState("");
-  const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
-  const [isStandalone, setIsStandalone] = useState(false);
+  const { isStandalone, isInstalling, triggerInstall } = usePwaInstall();
 
   const notifRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
@@ -59,34 +59,30 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   const isSuperAdmin = user?.role === "SUPER_ADMIN" && !impersonatingTenantId;
   const isOwner = user?.role === "OWNER" || (!user && !isSuperAdmin) || !!impersonatingTenantId;
 
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      const standalone =
-        window.matchMedia("(display-mode: standalone)").matches ||
-        (window.navigator as any).standalone === true;
-      setIsStandalone(standalone);
-
-      const handleBeforeInstallPrompt = (e: Event) => {
-        e.preventDefault();
-        setDeferredPrompt(e);
-      };
-      window.addEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
-      return () => window.removeEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
-    }
-  }, []);
-
   const handleInstallPwa = async () => {
-    if (deferredPrompt) {
-      deferredPrompt.prompt();
-      const choice = await deferredPrompt.userChoice;
-      if (choice?.outcome === "accepted") {
-        notifyCenter("App Imewekwa", "TradePOS imewekwa kwenye kifaa chako.", "SUCCESS");
-      }
-      setDeferredPrompt(null);
-    } else {
+    const result = await triggerInstall();
+    if (result === "accepted") {
       notifyCenter(
-        "Install TradePOS App (PWA)",
-        "Bonyeza alama ya Install kwenye browser yako (au 'Add to Home Screen' kwenye simu) kuweka TradePOS kama App.",
+        language === "sw" ? "App Imewekwa" : "App Installed",
+        language === "sw"
+          ? "TradePOS inapakuliwa na kuwekwa kwenye kifaa chako."
+          : "TradePOS is downloading and installing on your device.",
+        "SUCCESS"
+      );
+    } else if (result === "ios") {
+      notifyCenter(
+        language === "sw" ? "Weka App Kwenye iPhone/iPad" : "Install on iPhone/iPad",
+        language === "sw"
+          ? "Kwenye Safari, bonyeza alama ya Share (chini) kisha chagua 'Add to Home Screen' kuweka TradePOS."
+          : "In Safari, tap the Share icon at the bottom and select 'Add to Home Screen'.",
+        "INFO"
+      );
+    } else if (result === "manual") {
+      notifyCenter(
+        language === "sw" ? "Weka TradePOS App" : "Install TradePOS App",
+        language === "sw"
+          ? "Bonyeza menyu ya browser (⋮) kisha chagua 'Install app' au 'Add to Home screen'."
+          : "Open your browser menu (⋮) and choose 'Install app' or 'Add to Home screen'.",
         "INFO"
       );
     }
@@ -153,11 +149,12 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           {!isStandalone && !isSuperAdmin && (
             <button
               onClick={handleInstallPwa}
-              className="px-2.5 py-1.5 rounded-xl bg-[#E1FFAC] hover:bg-[#d2f88c] border border-[#9CE034] text-[#162709] text-xs font-black flex items-center gap-1.5 shadow-xs transition cursor-pointer"
-              title={language === "sw" ? "Weka TradePOS App (PWA)" : "Install TradePOS App (PWA)"}
+              disabled={isInstalling}
+              className="px-2.5 py-1.5 rounded-xl bg-[#E1FFAC] hover:bg-[#d2f88c] border border-[#9CE034] text-[#162709] text-xs font-black flex items-center gap-1.5 shadow-xs transition cursor-pointer disabled:opacity-60"
+              title={language === "sw" ? "Pakua & Weka TradePOS App" : "Download & Install TradePOS App"}
             >
               <Download className="w-3.5 h-3.5 text-[#1B2F09]" />
-              <span className="hidden md:inline">{language === "sw" ? "Weka App" : "Install App"}</span>
+              <span className="hidden md:inline">{language === "sw" ? "Pakua App" : "Download App"}</span>
             </button>
           )}
 

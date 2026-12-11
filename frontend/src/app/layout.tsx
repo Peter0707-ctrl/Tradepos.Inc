@@ -48,20 +48,32 @@ export default function RootLayout({
           {children}
         </div>
 
-        {/* PWA Service Worker Registration Script */}
+        {/* PWA Global Early Install Prompt Capture & Service Worker Registration */}
         <script
           dangerouslySetInnerHTML={{
             __html: `
-              if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-                if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
-                  navigator.serviceWorker.getRegistrations().then(function(registrations) {
-                    for (var r of registrations) {
-                      r.unregister();
-                    }
-                  });
-                } else {
-                  window.addEventListener('load', function() {
-                    navigator.serviceWorker.register('/sw.js').then(
+              if (typeof window !== 'undefined') {
+                // Capture beforeinstallprompt immediately before React hydrates so 1-click install always works
+                window.__deferredPwaPrompt = null;
+                window.addEventListener('beforeinstallprompt', function(e) {
+                  e.preventDefault();
+                  window.__deferredPwaPrompt = e;
+                  window.dispatchEvent(new Event('tradepos-pwa-prompt-ready'));
+                });
+                window.addEventListener('appinstalled', function() {
+                  window.__deferredPwaPrompt = null;
+                  window.dispatchEvent(new Event('tradepos-pwa-installed'));
+                });
+
+                if ('serviceWorker' in navigator) {
+                  if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+                    navigator.serviceWorker.getRegistrations().then(function(registrations) {
+                      for (var r of registrations) {
+                        r.unregister();
+                      }
+                    });
+                  } else {
+                    navigator.serviceWorker.register('/sw.js', { scope: '/' }).then(
                       function(registration) {
                         console.log('TradePOS PWA ServiceWorker registered with scope:', registration.scope);
                       },
@@ -69,7 +81,7 @@ export default function RootLayout({
                         console.warn('TradePOS PWA ServiceWorker registration failed:', err);
                       }
                     );
-                  });
+                  }
                 }
               }
             `,

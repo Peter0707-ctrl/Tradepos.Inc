@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useApp } from "@/context/AppContext";
+import { usePwaInstall } from "@/hooks/usePwaInstall";
 import {
   ShoppingBag,
   Store,
@@ -21,7 +22,8 @@ import {
   Shield,
   FileCheck,
   Headphones,
-  Calculator
+  Calculator,
+  Download
 } from "lucide-react";
 
 interface LandingPageProps {
@@ -44,7 +46,37 @@ const EN_PHRASES = [
 ];
 
 export const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onLoginClick }) => {
-  const { t, language, setLanguage } = useApp();
+  const { t, language, setLanguage, notifyCenter } = useApp();
+  const { isStandalone, isInstalling, triggerInstall } = usePwaInstall();
+
+  const handleDownloadApp = async () => {
+    const result = await triggerInstall();
+    if (result === "accepted") {
+      notifyCenter(
+        language === "sw" ? "App Inapakuliwa" : "Installing App",
+        language === "sw"
+          ? "TradePOS inapakuliwa na kuwekwa kwenye kifaa chako."
+          : "TradePOS is downloading and installing on your device.",
+        "SUCCESS"
+      );
+    } else if (result === "ios") {
+      notifyCenter(
+        language === "sw" ? "Weka App Kwenye iPhone/iPad" : "Install on iPhone/iPad",
+        language === "sw"
+          ? "Kwenye Safari, bonyeza alama ya Share (chini) kisha chagua 'Add to Home Screen'."
+          : "In Safari, tap the Share icon at the bottom and select 'Add to Home Screen'.",
+        "INFO"
+      );
+    } else if (result === "manual") {
+      notifyCenter(
+        language === "sw" ? "Pakua TradePOS App" : "Download TradePOS App",
+        language === "sw"
+          ? "Bonyeza menyu ya browser (⋮) kisha chagua 'Install app' au 'Add to Home screen'."
+          : "Open your browser menu (⋮) and choose 'Install app' or 'Add to Home screen'.",
+        "INFO"
+      );
+    }
+  };
 
   const phrases = language === "sw" ? SW_PHRASES : EN_PHRASES;
 
@@ -193,6 +225,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onLoginC
             >
               {t.login}
             </button>
+
+            {!isStandalone && (
+              <button
+                onClick={handleDownloadApp}
+                disabled={isInstalling}
+                className="w-full sm:w-auto px-7 py-4 rounded-2xl bg-[#E1FFAC] text-[#172808] border-2 border-[#9CE034] text-base font-extrabold shadow-neu-flat hover:bg-[#d2f88c] active:scale-95 transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+              >
+                <Download className="w-5 h-5" />
+                <span>{language === "sw" ? "Pakua App" : "Download App"}</span>
+              </button>
+            )}
           </div>
 
           {/* Hero Platform Architecture Overview */}
