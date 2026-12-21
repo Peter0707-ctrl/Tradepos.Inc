@@ -71,6 +71,8 @@ export function middleware(request: NextRequest) {
 
         const isTradePosDomain =
           originHost === host ||
+          originHost === "crestpos.business" ||
+          originHost.endsWith(".crestpos.business") ||
           originHost.endsWith(".up.railway.app") ||
           originHost.endsWith("tradepos.co.tz") ||
           originHost.endsWith("tradepos.cloud");
@@ -111,5 +113,5 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|icons/|sw.js|manifest.json).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon\\.ico|favicon-.*\\.png|sitemap\\.xml|robots\\.txt|icons/|sw\\.js|manifest\\.json).*)"],
 };
