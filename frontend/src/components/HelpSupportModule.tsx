@@ -166,7 +166,9 @@ export const HelpSupportModule: React.FC = () => {
             </div>
             <div className="flex items-center gap-2">
               <Mail className="w-3.5 h-3.5 text-[#375E0F]" />
-              <span>Email: support@tradepos.co.tz</span>
+              <a href="mailto:support@crestpos.business" className="font-semibold hover:underline">
+                Email (Preferred): support@crestpos.business
+              </a>
             </div>
           </div>
         </div>

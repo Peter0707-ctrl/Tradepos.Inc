@@ -1221,7 +1221,7 @@ export const SubscriptionBillingModule: React.FC = () => {
                 <p className="text-[11px] text-slate-500">
                   TIN: 142-990-821 | VRN: 40-029182-K | Dar es Salaam, Tanzania
                 </p>
-                <p className="text-[11px] text-slate-500">Support: +255 754 123 456 | billing@tradepos.co.tz</p>
+                <p className="text-[11px] text-slate-500">Support: +255 779 304 500 | support@crestpos.business</p>
               </div>
 
               {/* Invoice Meta */}

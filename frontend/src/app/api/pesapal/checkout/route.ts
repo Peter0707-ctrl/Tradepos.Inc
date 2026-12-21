@@ -14,7 +14,7 @@ export async function POST(request: Request) {
       currency = "TZS",
       customerName = "TradePOS Merchant",
       customerPhone = "255700000000",
-      customerEmail = "billing@tradepos.co.tz",
+      customerEmail = "info@crestpos.business",
     } = body;
 
     const amountNum = Number(amount);

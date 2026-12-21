@@ -497,11 +497,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onLoginC
                 </li>
                 <li>
                   <a
-                    href="mailto:pj0040280@gmail.com"
+                    href="mailto:support@crestpos.business?subject=TradePOS%20Inquiry%20%26%20Onboarding"
+                    className="flex items-center gap-2 text-[#E1FFAC] font-semibold hover:text-white transition"
+                  >
+                    <Mail className="w-3.5 h-3.5 text-[#E1FFAC] shrink-0" />
+                    <span>support@crestpos.business (Preferred)</span>
+                  </a>
+                </li>
+                <li>
+                  <a
+                    href="mailto:info@crestpos.business?subject=TradePOS%20General%20Inquiry"
                     className="flex items-center gap-2 hover:text-white transition"
                   >
                     <Mail className="w-3.5 h-3.5 text-[#E1FFAC] shrink-0" />
-                    <span>{language === "sw" ? "Barua Pepe (Email)" : "Email Support"}</span>
+                    <span>info@crestpos.business</span>
                   </a>
                 </li>
               </ul>
