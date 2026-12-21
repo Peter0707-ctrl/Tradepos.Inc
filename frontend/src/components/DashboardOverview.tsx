@@ -231,7 +231,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
         <div className="flex items-center gap-2">
           <h2 className="text-xl sm:text-2xl font-black text-[#152508] tracking-tight flex items-center gap-1">
             <span>{typedText}</span>
-            <span className="w-0.5 h-6 bg-[#27460d] inline-block animate-pulse"></span>
+            <span className="w-0.5 h-6 bg-[#27460d] inline-block"></span>
           </h2>
           <span className="px-2.5 py-0.5 rounded-full text-[11px] font-black bg-[#E1FFAC] text-[#172B08] border border-[#9CE034]">
             {currentBranch?.name || "Tawi Kuu"}

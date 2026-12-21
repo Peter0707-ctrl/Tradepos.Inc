@@ -3,7 +3,6 @@
 import React, { useState } from "react";
 import { useApp } from "@/context/AppContext";
 import {
-  Sparkles,
   Bot,
   Send,
   X,
@@ -156,13 +155,12 @@ export const AiAssistantModal: React.FC = () => {
         <div className="p-5 bg-gradient-to-r from-[#E1FFAC] to-[#d6fa93] border-b border-[#c2e879] flex items-center justify-between shadow-sm">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-white shadow-neu-flat flex items-center justify-center text-[#21350a]">
-              <Sparkles className="w-6 h-6 text-[#29420d]" />
+              <Bot className="w-6 h-6 text-[#29420d]" />
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="font-black text-lg text-[#162409]">Copetra AI</h3>
                 <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-[#20370b] text-[#E1FFAC] flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#82CC1A] animate-pulse" />
                   COPETRA LIVE
                 </span>
               </div>
@@ -251,7 +249,6 @@ export const AiAssistantModal: React.FC = () => {
 
           {isThinking && (
             <div className="flex items-center gap-2 p-3 bg-white/70 rounded-xl text-xs text-[#2a3c20] font-semibold w-fit border border-[#d6e2cb] shadow-xs">
-              <div className="w-2.5 h-2.5 rounded-full bg-[#75bf13] animate-ping" />
               <span>{language === "sw" ? "Copetra AI inachambua takwimu za biashara yako..." : "Copetra AI is analyzing your real-time business ledger..."}</span>
             </div>
           )}

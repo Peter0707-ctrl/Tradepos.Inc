@@ -15,7 +15,7 @@ import {
   FileText,
   Check,
   ArrowRight,
-  Sparkles,
+  Cpu,
   Phone,
   Mail,
   MessageCircle,
@@ -122,7 +122,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onLoginC
     return () => clearTimeout(timer);
   }, [displayText, isDeleting, phraseIndex, phrases]);
 
-  const featureIcons = [ShoppingBag, Layers, Users, Calculator, Store, Truck, DollarSign, Sparkles];
+  const featureIcons = [ShoppingBag, Layers, Users, Calculator, Store, Truck, DollarSign, Cpu];
   const features = t.landing.features.map((item, idx) => ({
     ...item,
     icon: featureIcons[idx % featureIcons.length],
@@ -194,7 +194,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onLoginC
           <h1 className="text-4xl md:text-6xl font-black text-[#142207] tracking-tight leading-tight max-w-4xl mx-auto mb-6 min-h-[120px] md:min-h-[145px] flex items-center justify-center">
             <span className="bg-white/70 backdrop-blur-md px-6 py-3 rounded-3xl border border-white/60 shadow-sm inline-block">
               {displayText}
-              <span className="inline-block w-1.5 h-8 md:h-12 ml-2 bg-[#1b3009] animate-pulse align-middle" />
+              <span className="inline-block w-1.5 h-8 md:h-12 ml-2 bg-[#1b3009] align-middle" />
             </span>
           </h1>
 
@@ -244,7 +244,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onLoginC
                 </div>
                 <div className="flex items-center gap-3">
                   <span className="text-xs px-2.5 py-1 rounded-md bg-[#E1FFAC] font-bold text-[#1f3309] border border-[#aae056]">
-                    ● REAL-TIME SYNC
+                    REAL-TIME SYNC
                   </span>
                 </div>
               </div>
@@ -342,7 +342,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onLoginC
             {/* Left Narrative */}
             <div className="lg:col-span-7 space-y-6">
               <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#E1FFAC] border border-[#a8e055] text-xs font-black text-[#1d320b]">
-                <Sparkles className="w-3.5 h-3.5 text-[#3e6611]" />
                 <span>{language === "sw" ? "KUHUSU TRADEPOS" : "ABOUT TRADEPOS"}</span>
               </div>
 
@@ -563,7 +562,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onLoginC
                 </p>
                 <div className="pt-1">
                   <span className="inline-block px-2.5 py-1 rounded-md bg-[#1D320B] text-[#E1FFAC] text-[10px] font-bold border border-[#2F4D14]">
-                    ● Huduma ya Haraka na Uhakika
+                    Huduma ya Haraka na Uhakika
                   </span>
                 </div>
               </div>

@@ -56,7 +56,7 @@ import {
   CreditCard,
   User,
   MoreHorizontal,
-  Sparkles,
+  Bot,
   X,
   ShieldAlert,
   Activity,
@@ -344,7 +344,7 @@ function MainApp() {
                 onClick={() => setIsAiModalOpen(true)}
                 className="fixed bottom-20 md:bottom-6 right-4 md:right-6 z-30 px-3.5 sm:px-4 py-2.5 rounded-2xl bg-[#1B2F09] text-[#E1FFAC] font-black text-xs shadow-xl border-2 border-[#A6DF52] flex items-center gap-2 hover:scale-105 active:scale-95 transition cursor-pointer"
               >
-                <Sparkles className="w-4 h-4 text-[#E1FFAC]" />
+                <Bot className="w-4 h-4 text-[#E1FFAC]" />
                 <span>Ask AI</span>
               </button>
             )}

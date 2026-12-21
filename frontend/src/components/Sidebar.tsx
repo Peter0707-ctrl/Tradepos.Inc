@@ -10,7 +10,7 @@ import {
   Users,
   DollarSign,
   UserCheck,
-  Sparkles,
+  Bot,
   Bell,
   Settings,
   HelpCircle,
@@ -210,7 +210,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: language === "sw" ? "Akaunti & Wasifu" : "Account & Profile",
       icon: User,
     },
-    { id: "ai-assistant", label: t.nav.aiAssistant, icon: Sparkles, badge: "AI" },
+    { id: "ai-assistant", label: t.nav.aiAssistant, icon: Bot, badge: "AI" },
     {
       id: "notifications",
       label: t.nav.notifications,

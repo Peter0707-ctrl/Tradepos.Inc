@@ -826,7 +826,6 @@ export const SubscriptionBillingModule: React.FC = () => {
             <div className="p-6 pb-2 flex items-start justify-between">
               <div>
                 <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#E1FFAC] text-[#192E08] text-[10px] font-black uppercase tracking-wider mb-2">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#233C0D] animate-pulse" />
                   <span>TRADEPOS DIRECT CHECKOUT</span>
                 </div>
                 <h3 className="text-xl font-black text-[#152709] tracking-tight">

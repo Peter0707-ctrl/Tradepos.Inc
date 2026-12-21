@@ -14,7 +14,6 @@ import {
   CheckCircle2,
   AlertTriangle,
   Clock,
-  Sparkles,
   ExternalLink,
   ChevronRight,
   RefreshCw,
@@ -152,7 +151,7 @@ export const AdminDashboardModule: React.FC<AdminDashboardModuleProps> = ({ onNa
         <div>
           <h1 className="text-xl sm:text-2xl font-black text-[#152508] tracking-tight flex items-center gap-1.5">
             <span>{typedText}</span>
-            <span className="w-0.5 h-6 bg-[#27460d] inline-block animate-pulse"></span>
+            <span className="w-0.5 h-6 bg-[#27460d] inline-block"></span>
           </h1>
           <p className="text-xs text-[#52654c] mt-0.5">
             {currentDateFormatted}
