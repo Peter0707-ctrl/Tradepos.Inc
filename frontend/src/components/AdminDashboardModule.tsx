@@ -79,7 +79,7 @@ export const AdminDashboardModule: React.FC<AdminDashboardModuleProps> = ({ onNa
   const tenantsData = allBusinesses.map((b) => {
     const ownerEmp = employees.find((e) => e.tenantId === b.id && e.role === "OWNER");
     const staffCount = employees.filter((emp) => emp.tenantId === b.id).length;
-    const planRate = b.subscriptionPlan === "ENTERPRISE" ? 500000 : b.subscriptionPlan === "BUSINESS" ? 300000 : 150000;
+    const planRate = b.subscriptionPlan === "BUSINESS" || b.subscriptionPlan === "ENTERPRISE" ? 75000 : b.subscriptionPlan === "STARTER" ? 20000 : 50000;
     const subInfo = getSubscriptionInfo(b.subscriptionExpiry, b.subscriptionStatus);
     const isActuallyExpired = subInfo.isExpired || b.subscriptionStatus === "EXPIRED";
     const currentStatus = (b.subscriptionStatus === "SUSPENDED" ? "SUSPENDED" : isActuallyExpired ? "EXPIRED" : "ACTIVE") as "ACTIVE" | "EXPIRED" | "SUSPENDED";

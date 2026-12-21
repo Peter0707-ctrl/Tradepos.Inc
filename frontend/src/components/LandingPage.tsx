@@ -130,11 +130,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onLoginC
 
   const businessTypes = t.landing.businessTypes;
 
-  const pricingPlans = t.landing.pricingPlans.map((plan) => ({
-    ...plan,
-    isPopular: plan.name.includes("PROFESSIONAL"),
-  }));
-
   return (
     <div className="min-h-screen text-[#1E241E]">
       {/* Top Navbar */}
@@ -157,9 +152,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onLoginC
             </a>
             <a href="#solutions" className="hover:text-black transition">
               {t.solutions}
-            </a>
-            <a href="#pricing" className="hover:text-black transition">
-              {t.pricing}
             </a>
             <a href="#about" className="hover:text-black transition">
               {t.about}
@@ -336,69 +328,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onLoginC
                 className="p-5 rounded-2xl bg-white/95 border border-[#c9e893] text-center shadow-neu-flat font-bold text-sm text-[#20330d] hover:bg-[#E1FFAC] transition cursor-default"
               >
                 {biz}
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Pricing Section */}
-      <section id="pricing" className="py-20 px-6 lg:px-12 bg-white/70 backdrop-blur-md border-t border-b border-[#c8eb8e]">
-        <div className="max-w-7xl mx-auto">
-          <div className="text-center max-w-3xl mx-auto mb-16">
-            <h2 className="text-3xl md:text-4xl font-extrabold text-[#17260a] tracking-tight mb-4">
-              {t.landing.pricingHeading}
-            </h2>
-            <p className="text-[#3b4b34] text-base mb-6">
-              {t.landing.pricingSubheading}
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 max-w-7xl mx-auto items-stretch">
-            {pricingPlans.map((plan, idx) => (
-              <div
-                key={idx}
-                className={`p-6 sm:p-7 rounded-3xl bg-white border flex flex-col justify-between transition-all duration-200 relative ${
-                  plan.isPopular
-                    ? "border-2 border-[#81cc1a] shadow-neu-raised bg-[#FDFFF9]"
-                    : "border-[#d8e6cb] shadow-neu-card"
-                }`}
-              >
-                {plan.isPopular && (
-                  <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 px-4 py-1 rounded-full bg-[#1b2f0a] text-[#E1FFAC] text-xs font-extrabold tracking-wider uppercase shadow-md">
-                    {language === "sw" ? "Inayopendekezwa Zaidi" : "Recommended Plan"}
-                  </div>
-                )}
-
-                <div>
-                  <h3 className="text-lg font-black tracking-wide text-[#1c2e0e]">{plan.name}</h3>
-                  <p className="text-xs text-[#526449] mt-1 min-h-[34px]">{plan.desc}</p>
-
-                  <div className="my-6">
-                    <span className="text-3xl font-black text-[#152508]">{plan.price}</span>
-                    <span className="text-xs text-[#607457] font-semibold">{plan.period}</span>
-                  </div>
-
-                  <ul className="space-y-3 mb-8">
-                    {plan.features.map((feat, fIdx) => (
-                      <li key={fIdx} className="flex items-start gap-2.5 text-xs text-[#34442b]">
-                        <Check className="w-4 h-4 text-[#355f0b] shrink-0 mt-0.5" />
-                        <span>{feat}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                <button
-                  onClick={onGetStarted}
-                  className={`w-full py-3.5 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 ${
-                    plan.isPopular
-                      ? "bg-[#1f350c] text-[#E1FFAC] hover:bg-[#152507] shadow-neu-raised"
-                      : "bg-[#E1FFAC] text-[#1c2e0e] hover:bg-[#d6f798] border border-[#b2e858]"
-                  }`}
-                >
-                  <span>{plan.btn || (language === "sw" ? `Chagua ${plan.name}` : `Select ${plan.name}`)}</span>
-                </button>
               </div>
             ))}
           </div>

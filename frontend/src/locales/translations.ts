@@ -264,7 +264,7 @@ export const en = {
     pricingPlans: [
       {
         name: "STARTER POS",
-        price: "TZS 50,000",
+        price: "TZS 20,000",
         period: "/ month",
         desc: "Ideal for single retail shops, kiosks, and upcoming merchants.",
         features: [
@@ -278,7 +278,7 @@ export const en = {
       },
       {
         name: "PROFESSIONAL RETAIL",
-        price: "TZS 150,000",
+        price: "TZS 50,000",
         period: "/ month",
         desc: "The complete business operating system for thriving retail and commercial establishments.",
         features: [
@@ -294,7 +294,7 @@ export const en = {
       },
       {
         name: "BUSINESS CHAIN",
-        price: "TZS 300,000",
+        price: "TZS 75,000",
         period: "/ month",
         desc: "For multi-chain supermarkets, wholesale distributors, and multi-branch operations.",
         features: [
@@ -609,7 +609,7 @@ export const sw = {
     pricingPlans: [
       {
         name: "STARTER POS",
-        price: "TZS 50,000",
+        price: "TZS 20,000",
         period: "/ mwezi",
         desc: "Inafaa kwa maduka madogo, vijiwe vya mauzo na wajasiriamali wapya.",
         features: [
@@ -623,7 +623,7 @@ export const sw = {
       },
       {
         name: "PROFESSIONAL RETAIL",
-        price: "TZS 150,000",
+        price: "TZS 50,000",
         period: "/ mwezi",
         desc: "Mfumo kamili wa uendeshaji kwa maduka ya rejareja, jumla na biashara zinazokua kwa kasi.",
         features: [
@@ -639,7 +639,7 @@ export const sw = {
       },
       {
         name: "BUSINESS CHAIN",
-        price: "TZS 300,000",
+        price: "TZS 75,000",
         period: "/ mwezi",
         desc: "Matawi mengi, usambazaji wa jumla na ripoti za WhatsApp kwa bosi.",
         features: [

@@ -110,22 +110,22 @@ export const SubscriptionBillingModule: React.FC = () => {
   const calculatePlanMonthlyBase = (plan: PlanType): number => {
     switch (plan) {
       case "STARTER":
-        return 50000;
+        return 20000;
       case "PROFESSIONAL":
-        return 150000;
+        return 50000;
       case "BUSINESS":
-        return 300000;
+        return 75000;
       case "ENTERPRISE":
       case "CUSTOM": {
         const baseBranches = 5;
         const extraBranches = Math.max(0, customConfig.branches - baseBranches);
-        let monthly = 250000 + extraBranches * 25000;
-        if (customConfig.traFiscalSync) monthly += 50000;
-        if (customConfig.dedicatedDb) monthly += 50000;
+        let monthly = 75000 + extraBranches * 15000;
+        if (customConfig.traFiscalSync) monthly += 25000;
+        if (customConfig.dedicatedDb) monthly += 25000;
         return monthly;
       }
       default:
-        return 150000;
+        return 50000;
     }
   };
 
@@ -160,7 +160,7 @@ export const SubscriptionBillingModule: React.FC = () => {
       const matchInvoice = log.details.match(/INV-[\w-]+/);
       const matchAmt = log.details.match(/TZS\s*([\d,]+)/);
       const invoiceNumber = matchInvoice ? matchInvoice[0] : `INV-${new Date().getFullYear()}-${100000 + idx}`;
-      const parsedAmount = matchAmt ? parseInt(matchAmt[1].replace(/,/g, ""), 10) : 150000;
+      const parsedAmount = matchAmt ? parseInt(matchAmt[1].replace(/,/g, ""), 10) : 50000;
       const isCustom = log.details.includes("CUSTOM");
       const isBusiness = log.details.includes("BUSINESS");
       const isStarter = log.details.includes("STARTER");
@@ -177,7 +177,7 @@ export const SubscriptionBillingModule: React.FC = () => {
         date: log.timestamp.split(" ")[0] || new Date().toISOString().split("T")[0],
         plan: planName,
         durationMonths: 1,
-        amount: isNaN(parsedAmount) ? 150000 : parsedAmount,
+        amount: isNaN(parsedAmount) ? 50000 : parsedAmount,
         paymentMethod: log.details.includes("LIPA") ? "Lipa Namba" : "Pesapal Mobile Money",
         status: "PAID",
         taxVat: Math.round(parsedAmount * (18 / 118)),

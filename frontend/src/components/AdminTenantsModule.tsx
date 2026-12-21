@@ -65,7 +65,7 @@ export const AdminTenantsModule: React.FC = () => {
   const tenants = allBusinesses.map((biz) => {
     const ownerEmp = employees.find((e) => e.tenantId === biz.id && e.role === "OWNER");
     const staffList = employees.filter((e) => e.tenantId === biz.id);
-    const planRate = biz.subscriptionPlan === "ENTERPRISE" ? 500000 : biz.subscriptionPlan === "BUSINESS" ? 300000 : 150000;
+    const planRate = biz.subscriptionPlan === "BUSINESS" || biz.subscriptionPlan === "ENTERPRISE" ? 75000 : biz.subscriptionPlan === "STARTER" ? 20000 : 50000;
     const subInfo = getSubscriptionInfo(biz.subscriptionExpiry, biz.subscriptionStatus);
     const isActuallyExpired = subInfo.isExpired || biz.subscriptionStatus === "EXPIRED";
     const currentStatus = biz.subscriptionStatus === "SUSPENDED" ? "SUSPENDED" : isActuallyExpired ? "EXPIRED" : "ACTIVE";

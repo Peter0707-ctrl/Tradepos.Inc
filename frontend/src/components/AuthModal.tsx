@@ -342,26 +342,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode, onClose, onSu
               {
                 id: "STARTER",
                 name: "Starter POS",
-                price: "TZS 50,000 / mwezi",
+                price: "TZS 20,000 / mwezi",
                 desc: "Duka 1 la biashara, wauzaji 2, stoo & mauzo ya siku",
               },
               {
                 id: "PROFESSIONAL",
                 name: "Professional Retail (Inayopendekezwa)",
-                price: "TZS 150,000 / mwezi",
+                price: "TZS 50,000 / mwezi",
                 desc: "Matawi hadi 5, wafanyakazi bila kikomo, AI assistant & P&L",
               },
               {
                 id: "BUSINESS",
                 name: "Business Chain",
-                price: "TZS 300,000 / mwezi",
+                price: "TZS 75,000 / mwezi",
                 desc: "Matawi mengi bila kikomo, WhatsApp alerts, bei za jumla & rejareja",
-              },
-              {
-                id: "ENTERPRISE",
-                name: "Custom Enterprise",
-                price: "TZS 500,000 / mwezi",
-                desc: "Matawi 10+, TRA EFD sync, seva binafsi na SLA 99.9%",
               },
             ].map((p) => (
               <div
@@ -410,13 +404,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode, onClose, onSu
               <div className="flex justify-between font-extrabold text-[#1f330d] text-sm pt-1.5 border-t border-[#d3e2cb]">
                 <span>Kiasi cha Kulipa:</span>
                 <span>
-                  {selectedPlan === "ENTERPRISE"
-                    ? "TZS 500,000"
-                    : selectedPlan === "BUSINESS"
-                    ? "TZS 300,000"
+                  {selectedPlan === "BUSINESS" || selectedPlan === "ENTERPRISE"
+                    ? "TZS 75,000"
                     : selectedPlan === "STARTER"
-                    ? "TZS 50,000"
-                    : "TZS 150,000"}
+                    ? "TZS 20,000"
+                    : "TZS 50,000"}
                 </span>
               </div>
             </div>

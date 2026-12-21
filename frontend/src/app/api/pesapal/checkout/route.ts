@@ -10,7 +10,7 @@ export async function POST(request: Request) {
     const {
       plan = "PROFESSIONAL",
       durationMonths = 1,
-      amount = 150000,
+      amount = 50000,
       currency = "TZS",
       customerName = "TradePOS Merchant",
       customerPhone = "255700000000",
