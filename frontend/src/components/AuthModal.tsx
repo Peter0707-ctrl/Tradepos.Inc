@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { useApp } from "@/context/AppContext";
 import { ShoppingBag, Eye, EyeOff, CheckCircle } from "lucide-react";
+import { TURNSTILE_SITE_KEY, TurnstileWidget } from "./TurnstileWidget";
 
 interface AuthModalProps {
   initialMode: "login" | "register";
@@ -41,14 +42,35 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode, onClose, onSu
 
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
+  // Per-surface Cloudflare Turnstile tokens & reset counters (single-use redemption)
+  const [loginTurnstileToken, setLoginTurnstileToken] = useState("");
+  const [loginResetTick, setLoginResetTick] = useState(0);
+  const [regTurnstileToken, setRegTurnstileToken] = useState("");
+  const [regResetTick, setRegResetTick] = useState(0);
+  const [forgotTurnstileToken, setForgotTurnstileToken] = useState("");
+  const [forgotResetTick, setForgotResetTick] = useState(0);
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!loginIdentifier || isLoggingIn) return;
+    if (TURNSTILE_SITE_KEY && !loginTurnstileToken) {
+      setLoginError(
+        language === "sw"
+          ? "Tafadhali kamilisha uthibitisho wa usalama (bot check) kwanza."
+          : "Please complete the security check first."
+      );
+      return;
+    }
     setLoginError("");
     setIsLoggingIn(true);
 
     try {
-      const ok = await loginUser(loginIdentifier, "OWNER", loginPassword);
+      const ok = await loginUser(
+        loginIdentifier,
+        "OWNER",
+        loginPassword,
+        loginTurnstileToken
+      );
       if (ok) {
         onSuccess();
       } else {
@@ -63,19 +85,32 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode, onClose, onSu
       setLoginError(msg || (language === "sw" ? "Hitilafu ya kuingia." : "Login error occurred."));
     } finally {
       setIsLoggingIn(false);
+      setLoginTurnstileToken("");
+      setLoginResetTick((t) => t + 1);
     }
   };
 
   const handleForgotSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!forgotEmail || isSendingForgot) return;
+    if (TURNSTILE_SITE_KEY && !forgotTurnstileToken) {
+      setForgotStatus(
+        language === "sw"
+          ? "Tafadhali kamilisha uthibitisho wa usalama kwanza."
+          : "Please complete the security check first."
+      );
+      return;
+    }
     setIsSendingForgot(true);
     setForgotStatus("");
     try {
       const res = await fetch("/api/auth/forgot-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: forgotEmail }),
+        body: JSON.stringify({
+          email: forgotEmail,
+          turnstileToken: forgotTurnstileToken,
+        }),
       });
       const data = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
       setForgotStatus(
@@ -89,6 +124,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode, onClose, onSu
       setForgotStatus(language === "sw" ? "Hitilafu ya mtandao." : "Network error.");
     } finally {
       setIsSendingForgot(false);
+      setForgotTurnstileToken("");
+      setForgotResetTick((t) => t + 1);
     }
   };
 
@@ -112,6 +149,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode, onClose, onSu
   };
 
   const handleCompletePaymentAndActivate = async () => {
+    if (TURNSTILE_SITE_KEY && !regTurnstileToken) return;
     setIsProcessingPayment(true);
     try {
       const created = await registerBusiness(
@@ -123,10 +161,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode, onClose, onSu
           password: regPassword,
         },
         { name: bizName, type: bizType, location: bizLocation },
-        selectedPlan
+        selectedPlan,
+        regTurnstileToken
       );
       if (!created) {
-        setIsProcessingPayment(false);
         return;
       }
 
@@ -151,6 +189,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode, onClose, onSu
       onSuccess();
     } finally {
       setIsProcessingPayment(false);
+      setRegTurnstileToken("");
+      setRegResetTick((t) => t + 1);
     }
   };
 
@@ -200,9 +240,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode, onClose, onSu
                 {forgotStatus}
               </div>
             )}
+            <TurnstileWidget
+              action="forgot_password"
+              resetTrigger={forgotResetTick}
+              onToken={setForgotTurnstileToken}
+            />
             <button
               type="submit"
-              disabled={isSendingForgot}
+              disabled={isSendingForgot || (Boolean(TURNSTILE_SITE_KEY) && !forgotTurnstileToken)}
               className="w-full py-3.5 rounded-2xl auth-neu-btn text-sm font-black shadow-md cursor-pointer disabled:opacity-60"
             >
               {isSendingForgot
@@ -287,9 +332,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode, onClose, onSu
               </div>
             )}
 
+            <TurnstileWidget
+              action="login"
+              resetTrigger={loginResetTick}
+              onToken={setLoginTurnstileToken}
+            />
+
             <button
               type="submit"
-              disabled={isLoggingIn}
+              disabled={isLoggingIn || (Boolean(TURNSTILE_SITE_KEY) && !loginTurnstileToken)}
               className="w-full py-4 rounded-2xl auth-neu-btn text-sm font-black shadow-md mt-3 cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
             >
               {isLoggingIn
@@ -570,10 +621,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode, onClose, onSu
               />
             </div>
 
+            <TurnstileWidget
+              action="signup"
+              resetTrigger={regResetTick}
+              onToken={setRegTurnstileToken}
+            />
+
             <button
               onClick={handleCompletePaymentAndActivate}
-              disabled={isProcessingPayment}
-              className="w-full py-4 rounded-2xl auth-neu-btn text-xs font-black shadow-md flex items-center justify-center gap-2"
+              disabled={isProcessingPayment || (Boolean(TURNSTILE_SITE_KEY) && !regTurnstileToken)}
+              className="w-full py-4 rounded-2xl auth-neu-btn text-xs font-black shadow-md flex items-center justify-center gap-2 disabled:opacity-60"
             >
               {isProcessingPayment ? (
                 <span>Inathibitisha malipo na kufungua akaunti...</span>

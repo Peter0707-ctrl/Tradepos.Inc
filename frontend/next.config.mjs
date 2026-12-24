@@ -4,17 +4,18 @@ const isProd = process.env.NODE_ENV === "production";
 
 const cspHeader = `
   default-src 'self';
-  script-src 'self' 'unsafe-inline'${isProd ? "" : " 'unsafe-eval'"};
+  script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com${isProd ? "" : " 'unsafe-eval'"};
   style-src 'self' 'unsafe-inline';
   img-src 'self' blob: data: https://images.unsplash.com https://*.unsplash.com;
   font-src 'self' data:;
+  frame-src https://challenges.cloudflare.com;
   worker-src 'self';
   manifest-src 'self';
   object-src 'none';
   base-uri 'self';
   form-action 'self' https://wa.me;
   frame-ancestors 'none';
-  connect-src 'self' https://images.unsplash.com;
+  connect-src 'self' https://images.unsplash.com https://challenges.cloudflare.com;
   upgrade-insecure-requests;
 `.replace(/\s{2,}/g, " ").trim();
 

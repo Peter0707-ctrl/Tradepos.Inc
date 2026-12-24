@@ -13,6 +13,7 @@ import {
 import { recordAuditLog } from "@/lib/audit";
 import { isDatabaseConfigured, withSystemDb } from "@/lib/db";
 import { resolveSecret } from "@/lib/secretVault";
+import { verifyTurnstileToken } from "@/lib/turnstile";
 
 // Precompute async timing-equalization hash without blocking module import
 let cachedDummyHash: string | null = null;
@@ -46,6 +47,18 @@ export async function POST(req: NextRequest) {
     const clientIp = getClientIp(req);
     const userAgent = req.headers.get("user-agent") || "unknown";
     const normalizedId = identifier.toLowerCase();
+
+    const turnstileOk = await verifyTurnstileToken({
+      token: body?.turnstileToken ?? body?.["cf-turnstile-response"],
+      expectedAction: "login",
+      remoteIp: clientIp,
+    });
+    if (!turnstileOk) {
+      return NextResponse.json(
+        { error: "Uthibitisho wa usalama (bot check) haukukamilika. Tafadhali jaribu tena." },
+        { status: 403 }
+      );
+    }
 
     const adminEmail = resolveSecret("ADMIN_EMAIL");
     const adminHash = resolveSecret("ADMIN_PASSWORD_HASH");

@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { checkPersistentRateLimit, getClientIp, recordPersistentFailedAttempt } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { isDatabaseConfigured, withSystemDb } from "@/lib/db";
+import { verifyTurnstileToken } from "@/lib/turnstile";
 import { sanitizeText } from "@/lib/validate";
 
 export async function POST(req: NextRequest) {
@@ -26,6 +27,18 @@ export async function POST(req: NextRequest) {
     await recordPersistentFailedAttempt(rateKey, 5, 15);
 
     const body = await req.json().catch(() => null);
+    const turnstileOk = await verifyTurnstileToken({
+      token: body?.turnstileToken ?? body?.["cf-turnstile-response"],
+      expectedAction: "forgot_password",
+      remoteIp: clientIp,
+    });
+    if (!turnstileOk) {
+      return NextResponse.json(
+        { error: "Uthibitisho wa usalama (bot check) haukukamilika. Tafadhali jaribu tena." },
+        { status: 403 }
+      );
+    }
+
     const identifier = sanitizeText(body?.email || body?.identifier, 160).toLowerCase();
     const note = sanitizeText(body?.reason || "Ombi la kubadilisha nenosiri", 500);
 

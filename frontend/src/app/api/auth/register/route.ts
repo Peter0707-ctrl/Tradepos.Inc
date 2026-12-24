@@ -12,6 +12,7 @@ import { recordAuditLog } from "@/lib/audit";
 import { isDatabaseConfigured, withSystemDb } from "@/lib/db";
 import { normalizePlan } from "@/lib/pricing";
 import { getEatDateStr } from "@/lib/timezone";
+import { verifyTurnstileToken } from "@/lib/turnstile";
 import { sanitizeText } from "@/lib/validate";
 
 export async function POST(req: NextRequest) {
@@ -35,6 +36,18 @@ export async function POST(req: NextRequest) {
     await recordPersistentFailedAttempt(rateKey, 5, 15);
 
     const body = await req.json().catch(() => null);
+    const turnstileOk = await verifyTurnstileToken({
+      token: body?.turnstileToken ?? body?.["cf-turnstile-response"],
+      expectedAction: "signup",
+      remoteIp: clientIp,
+    });
+    if (!turnstileOk) {
+      return NextResponse.json(
+        { error: "Uthibitisho wa usalama (bot check) haukukamilika. Tafadhali jaribu tena." },
+        { status: 403 }
+      );
+    }
+
     const ownerName = sanitizeText(body?.owner?.name, 120);
     const ownerEmail = sanitizeText(body?.owner?.email, 160).toLowerCase();
     const ownerPhone = sanitizeText(body?.owner?.phone, 40);

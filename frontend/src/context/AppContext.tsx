@@ -130,12 +130,18 @@ interface AppContextType {
   adminExitImpersonation: () => void;
   updateUserProfile: (updates: Partial<User> & { newPassword?: string; newPin?: string }) => void;
   // Methods
-  loginUser: (emailOrPhone: string, role?: string, password?: string) => Promise<boolean>;
+  loginUser: (
+    emailOrPhone: string,
+    role?: string,
+    password?: string,
+    turnstileToken?: string
+  ) => Promise<boolean>;
   logoutUser: () => void;
   registerBusiness: (
     accountData: RegisterAccountInput,
     businessData: RegisterBusinessInput,
-    plan: "STARTER" | "PROFESSIONAL" | "BUSINESS" | "ENTERPRISE" | "CUSTOM"
+    plan: "STARTER" | "PROFESSIONAL" | "BUSINESS" | "ENTERPRISE" | "CUSTOM",
+    turnstileToken?: string
   ) => Promise<boolean>;
   addEmployee: (emp: Omit<EmployeeAccount, "id" | "tenantId" | "status" | "lastActive">) => void;
   switchEmployeeAccount: (employeeId: string, pin?: string) => Promise<boolean>;
@@ -599,7 +605,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const loginUser = useCallback(
-    async (emailOrPhone: string, roleParam = "OWNER", password = ""): Promise<boolean> => {
+    async (
+      emailOrPhone: string,
+      roleParam = "OWNER",
+      password = "",
+      turnstileToken = ""
+    ): Promise<boolean> => {
       void roleParam;
       const cleanId = emailOrPhone.trim();
       if (!cleanId || !password) {
@@ -616,7 +627,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: cleanId, password }),
+        body: JSON.stringify({ email: cleanId, password, turnstileToken }),
       });
 
       const data = (await res.json()) as {
@@ -662,7 +673,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (
       accountData: RegisterAccountInput,
       businessData: RegisterBusinessInput,
-      plan: "STARTER" | "PROFESSIONAL" | "BUSINESS" | "ENTERPRISE" | "CUSTOM"
+      plan: "STARTER" | "PROFESSIONAL" | "BUSINESS" | "ENTERPRISE" | "CUSTOM",
+      turnstileToken = ""
     ): Promise<boolean> => {
       try {
         const res = await fetch("/api/auth/register", {
@@ -672,6 +684,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             owner: accountData,
             business: businessData,
             plan,
+            turnstileToken,
           }),
         });
         const data = (await res.json()) as { success?: boolean; error?: string };
