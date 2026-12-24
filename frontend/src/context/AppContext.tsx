@@ -1,29 +1,75 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import {
-  Business,
-  Branch,
-  User,
-  Product,
-  Sale,
-  Customer,
-  Expense,
-  Supplier,
-  PurchaseOrder,
-  OnlineOrder,
-  DeliveryItem,
-  Warehouse,
-  CashRegister,
   AppNotification,
   AuditLog,
-  StockMovement,
-  EmployeeAccount,
+  Branch,
+  Business,
+  CashRegister,
+  Customer,
   DailyShiftReport,
+  DeliveryItem,
+  EmployeeAccount,
+  Expense,
+  OnlineOrder,
+  Product,
+  PurchaseOrder,
+  Sale,
+  StockMovement,
+  Supplier,
   SupportTicket,
+  User,
+  Warehouse,
 } from "@/types";
 import { en, sw } from "@/locales/translations";
+import { buildEatIsoTimestamp, getEatDateStr } from "@/lib/timezone";
 import { CheckCircle2, AlertCircle, AlertTriangle, Info, X } from "lucide-react";
+
+export interface AdminPaymentRecord {
+  id: string;
+  tenantId: string;
+  merchantReference: string;
+  orderTrackingId: string | null;
+  planId: string;
+  months: number;
+  amount: number;
+  paymentMethod: string;
+  manualReference: string | null;
+  status: string;
+  createdAt: string;
+  verifiedAt: string | null;
+}
+
+export interface SystemHealthStats {
+  databaseConnected: boolean;
+  dbLatencyMs: number;
+  totalTenants: number;
+  totalUsers: number;
+  openTickets: number;
+}
+
+export interface RegisterAccountInput {
+  name: string;
+  phone: string;
+  email: string;
+  pin?: string;
+  password: string;
+}
+
+export interface RegisterBusinessInput {
+  name: string;
+  type: string;
+  location: string;
+}
+
+interface OfflineMutation {
+  id: string;
+  url: string;
+  method: "POST" | "PATCH";
+  body: Record<string, unknown>;
+  createdAt: string;
+}
 
 interface AppContextType {
   language: "en" | "sw";
@@ -58,23 +104,41 @@ interface AppContextType {
   auditLogs: AuditLog[];
   isOffline: boolean;
   setIsOffline: (offline: boolean) => void;
+  offlineQueueCount: number;
   // Super Admin Methods & State
   supportTickets: SupportTicket[];
+  adminPayments: AdminPaymentRecord[];
+  systemHealth: SystemHealthStats | null;
   impersonatingTenantId: string | null;
   adminUpdateEmployee: (empId: string, updates: Partial<EmployeeAccount>) => void;
-  adminResetCredentials: (empId: string, newPassword?: string, newPin?: string) => { success: boolean; message: string };
-  adminExtendSubscription: (tenantId: string, daysToAdd: number, newStatus?: 'ACTIVE' | 'EXPIRED' | 'SUSPENDED') => void;
+  adminResetCredentials: (
+    empId: string,
+    newPassword?: string,
+    newPin?: string
+  ) => Promise<{ success: boolean; message: string }>;
+  adminExtendSubscription: (
+    tenantId: string,
+    daysToAdd: number,
+    newStatus?: "ACTIVE" | "EXPIRED" | "SUSPENDED"
+  ) => void;
   adminUpdateTicket: (ticketId: string, updates: Partial<SupportTicket>) => void;
-  adminCreateTicket: (ticket: Omit<SupportTicket, 'id' | 'ticketNumber' | 'createdAt'>) => void;
+  adminCreateTicket: (
+    ticket: Omit<SupportTicket, "id" | "ticketNumber" | "createdAt">
+  ) => Promise<void>;
+  adminApproveManualPayment: (paymentId: string, approve: boolean) => Promise<boolean>;
   adminImpersonateStore: (tenantId: string) => void;
   adminExitImpersonation: () => void;
   updateUserProfile: (updates: Partial<User> & { newPassword?: string; newPin?: string }) => void;
   // Methods
   loginUser: (emailOrPhone: string, role?: string, password?: string) => Promise<boolean>;
   logoutUser: () => void;
-  registerBusiness: (accountData: any, businessData: any, plan: any) => void;
+  registerBusiness: (
+    accountData: RegisterAccountInput,
+    businessData: RegisterBusinessInput,
+    plan: "STARTER" | "PROFESSIONAL" | "BUSINESS" | "ENTERPRISE" | "CUSTOM"
+  ) => Promise<boolean>;
   addEmployee: (emp: Omit<EmployeeAccount, "id" | "tenantId" | "status" | "lastActive">) => void;
-  switchEmployeeAccount: (employeeId: string) => void;
+  switchEmployeeAccount: (employeeId: string, pin?: string) => Promise<boolean>;
   submitDailyReport: (notes?: string, actualCashCounted?: number) => DailyShiftReport | undefined;
   closeDayAndSendToBoss: (notes?: string) => DailyShiftReport | undefined;
   startNewDay: () => void;
@@ -84,7 +148,9 @@ interface AppContextType {
   addProduct: (product: Omit<Product, "id" | "tenantId">) => Product | undefined;
   updateProduct: (product: Product) => void;
   deleteProduct: (id: string) => void;
-  processSale: (saleData: Omit<Sale, "id" | "tenantId" | "createdAt" | "saleNumber">) => Sale;
+  processSale: (
+    saleData: Omit<Sale, "id" | "tenantId" | "createdAt" | "saleNumber"> & { applyTax?: boolean }
+  ) => Sale;
   refundSale: (saleId: string) => void;
   recordStockMovement: (movement: Omit<StockMovement, "id" | "tenantId" | "createdAt">) => void;
   addExpense: (expense: Omit<Expense, "id" | "tenantId">) => void;
@@ -97,7 +163,11 @@ interface AppContextType {
   addCustomerDebt: (customerId: string, amount: number) => void;
   addSupplier: (supplier: Omit<Supplier, "id" | "tenantId" | "totalPurchased" | "amountOwed">) => void;
   createPurchaseOrder: (po: Omit<PurchaseOrder, "id" | "tenantId" | "createdAt" | "orderNumber">) => void;
-  createOnlineOrder: (order: Omit<OnlineOrder, "id" | "tenantId" | "createdAt" | "orderNumber">) => OnlineOrder;
+  receivePurchaseOrder: (orderId: string) => Promise<boolean>;
+  payPurchaseOrder: (orderId: string, amount: number) => Promise<boolean>;
+  createOnlineOrder: (
+    order: Omit<OnlineOrder, "id" | "tenantId" | "createdAt" | "orderNumber">
+  ) => OnlineOrder;
   updateOrderStatus: (orderId: string, status: OnlineOrder["status"]) => void;
   updateDeliveryDetails: (orderId: string, updates: Partial<OnlineOrder>) => void;
   updateDeliveryStatus: (deliveryId: string, status: DeliveryItem["status"]) => void;
@@ -109,9 +179,11 @@ interface AppContextType {
     paymentMethod?: string;
     invoiceNumber?: string;
   }) => void;
+  refreshStoreData: () => Promise<void>;
   isAiModalOpen: boolean;
   setIsAiModalOpen: (open: boolean) => void;
   isHydrated: boolean;
+  isLoadingSession: boolean;
   viewState: "landing" | "app";
   setViewState: (v: "landing" | "app") => void;
   activeModule: string;
@@ -132,41 +204,55 @@ interface AppContextType {
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
-const getOffsetDateStr = (daysAgo: number) => {
-  const d = new Date();
-  d.setDate(d.getDate() - daysAgo);
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
-};
+const OFFLINE_QUEUE_KEY = "tradepos_offline_queue_v2";
+const LANG_PREF_KEY = "tradepos_lang_pref_v1";
 
-const emptyCashRegister: CashRegister = {
-  openingBalance: 0,
-  cashSales: 0,
-  cashExpenses: 0,
-  cashDeposits: 0,
-  cashWithdrawals: 0,
-  actualCash: 0,
-  isOpen: true,
-  openedAt: `${getOffsetDateStr(0)} 08:00`,
-};
+function makeInitialCashRegister(): CashRegister {
+  return {
+    openingBalance: 0,
+    cashSales: 0,
+    cashExpenses: 0,
+    cashDeposits: 0,
+    cashWithdrawals: 0,
+    actualCash: 0,
+    isOpen: true,
+    openedAt: `${getEatDateStr(0)} 08:00`,
+  };
+}
 
-const PROD_STORAGE_KEY = "tradepos_prod_store_v1";
-const PROD_USER_KEY = "tradepos_prod_user_v1";
-const PROD_VIEW_KEY = "tradepos_prod_view_v1";
-const PROD_MODULE_KEY = "tradepos_prod_module_v1";
+function readOfflineQueue(): OfflineMutation[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(OFFLINE_QUEUE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    return Array.isArray(parsed) ? (parsed as OfflineMutation[]) : [];
+  } catch {
+    return [];
+  }
+}
 
-const SEED_BUSINESSES: Business[] = [];
-const SEED_EMPLOYEES: EmployeeAccount[] = [];
-const SEED_TICKETS: SupportTicket[] = [];
+function writeOfflineQueue(queue: OfflineMutation[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
+  } catch {
+    // Ignore quota failures cleanly
+  }
+}
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const [language, setLanguage] = useState<"en" | "sw">("sw");
+  const [language, setLanguageState] = useState<"en" | "sw">(() => {
+    if (typeof window !== "undefined") {
+      const saved = window.localStorage.getItem(LANG_PREF_KEY);
+      if (saved === "en" || saved === "sw") return saved;
+    }
+    return "sw";
+  });
+
   const [user, setUser] = useState<User | null>(null);
-  const [availableBusinesses, setAvailableBusinesses] = useState<Business[]>(SEED_BUSINESSES);
   const [business, setBusiness] = useState<Business | null>(null);
-  const [currentBranch, setCurrentBranch] = useState<Branch | null>(null);
+  const [availableBusinesses, setAvailableBusinesses] = useState<Business[]>([]);
+  const [currentBranch, setCurrentBranchState] = useState<Branch | null>(null);
 
   const [products, setProducts] = useState<Product[]>([]);
   const [sales, setSales] = useState<Sale[]>([]);
@@ -177,948 +263,70 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [onlineOrders, setOnlineOrders] = useState<OnlineOrder[]>([]);
   const [deliveries, setDeliveries] = useState<DeliveryItem[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
-  const [cashRegister, setCashRegister] = useState<CashRegister>(emptyCashRegister);
+  const [cashRegister, setCashRegister] = useState<CashRegister>(() => makeInitialCashRegister());
   const [stockMovements, setStockMovements] = useState<StockMovement[]>([]);
-  const [employees, setEmployees] = useState<EmployeeAccount[]>(SEED_EMPLOYEES);
-  const [supportTickets, setSupportTickets] = useState<SupportTicket[]>(SEED_TICKETS);
-  const [impersonatingTenantId, setImpersonatingTenantId] = useState<string | null>(null);
+  const [employees, setEmployees] = useState<EmployeeAccount[]>([]);
+  const [globalUsers, setGlobalUsers] = useState<EmployeeAccount[]>([]);
   const [dailyReports, setDailyReports] = useState<DailyShiftReport[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [supportTickets, setSupportTickets] = useState<SupportTicket[]>([]);
+  const [adminPayments, setAdminPayments] = useState<AdminPaymentRecord[]>([]);
+  const [systemHealth, setSystemHealth] = useState<SystemHealthStats | null>(null);
+  const [impersonatingTenantId, setImpersonatingTenantId] = useState<string | null>(null);
+
+  const [isOffline, setIsOffline] = useState<boolean>(() =>
+    typeof navigator !== "undefined" ? !navigator.onLine : false
+  );
+  const [offlineQueueCount, setOfflineQueueCount] = useState<number>(() => readOfflineQueue().length);
   const [isDayClosed, setIsDayClosed] = useState<boolean>(false);
-  const [activeDayLabel, setActiveDayLabel] = useState<string>(getOffsetDateStr(0));
-  const [isHydrated, setIsHydrated] = useState<boolean>(false);
-  const [viewState, setViewStateInternal] = useState<"landing" | "app">("landing");
-  const [activeModule, setActiveModuleInternal] = useState<string>("dashboard");
-  const [isOffline, setIsOffline] = useState<boolean>(false);
-  const [isAiModalOpen, setIsAiModalOpen] = useState<boolean>(false);
-  const [centerPopup, setCenterPopup] = useState<{
-    id: string;
-    title: string;
-    message: string;
-    type: "SUCCESS" | "ERROR" | "WARNING" | "INFO";
-  } | null>(null);
+  const [activeDayLabel, setActiveDayLabel] = useState<string>(() => getEatDateStr(0));
+  const [isAiModalOpen, setIsAiModalOpen] = useState(false);
+  const [isHydrated, setIsHydrated] = useState(false);
+  const [isLoadingSession, setIsLoadingSession] = useState(true);
+  const [viewState, setViewState] = useState<"landing" | "app">("landing");
+  const [activeModule, setActiveModule] = useState("dashboard");
 
-  const setViewState = (v: "landing" | "app") => {
-    setViewStateInternal(v);
-    try {
-      localStorage.setItem(PROD_VIEW_KEY, v);
-    } catch (e) {}
-  };
+  const [centerPopup, setCenterPopup] = useState<AppContextType["centerPopup"]>(null);
 
-  const setActiveModule = (m: string) => {
-    setActiveModuleInternal(m);
-    try {
-      localStorage.setItem(PROD_MODULE_KEY, m);
-    } catch (e) {}
-  };
-
-  const notifyCenter = (
-    title: string,
-    message: string,
-    type: "SUCCESS" | "ERROR" | "WARNING" | "INFO" = "INFO"
-  ) => {
-    const popupId = "pop-" + Date.now() + "-" + Math.floor(Math.random() * 1000);
-    setCenterPopup({ id: popupId, title, message, type });
-    const newNotif: AppNotification = {
-      id: "notif-" + Date.now() + "-" + Math.floor(Math.random() * 1000),
-      title,
-      message,
-      type: type === "ERROR" || type === "WARNING" ? "SYSTEM" : "PAYMENT",
-      timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      read: false,
-    };
-    setNotifications((prev) => [newNotif, ...prev.slice(0, 49)]);
-  };
-
-  const dismissCenterPopup = () => {
+  const dismissCenterPopup = useCallback(() => {
     setCenterPopup(null);
-  };
+  }, []);
 
-  // Auto-dismiss centered notification box after 3.2 seconds
+  const notifyCenter = useCallback(
+    (
+      title: string,
+      message: string,
+      type: "SUCCESS" | "ERROR" | "WARNING" | "INFO" = "INFO"
+    ) => {
+      setCenterPopup({
+        id: `msg-${Date.now()}`,
+        title,
+        message,
+        type,
+      });
+    },
+    []
+  );
+
   useEffect(() => {
     if (!centerPopup) return;
-    const timer = setTimeout(() => {
-      setCenterPopup((cur) => (cur?.id === centerPopup.id ? null : cur));
-    }, 3200);
-    return () => clearTimeout(timer);
+    const tmr = setTimeout(() => setCenterPopup(null), 6500);
+    return () => clearTimeout(tmr);
   }, [centerPopup]);
 
-  // Intercept window.alert, window.onerror, and unhandledrejection so all notifications & errors appear as a centered little box
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-
-    const origAlert = window.alert;
-    window.alert = (msg?: any) => {
-      const text = String(msg ?? "");
-      const lower = text.toLowerCase();
-      const isErr =
-        lower.includes("error") ||
-        lower.includes("kosa") ||
-        lower.includes("tafadhali") ||
-        lower.includes("shida") ||
-        lower.includes("cannot") ||
-        lower.includes("out of stock") ||
-        lower.includes("si sahihi") ||
-        lower.includes("haijakamilika");
-      notifyCenter(
-        isErr ? "Ilani ya Mfumo" : "Taarifa ya Mfumo",
-        text,
-        isErr ? "ERROR" : "INFO"
-      );
-    };
-
-    const handleGlobalError = (event: ErrorEvent) => {
-      event.preventDefault();
-      notifyCenter(
-        "Taarifa ya Mfumo",
-        "Tafadhali hakikisha umejaza taarifa zote kwa usahihi.",
-        "ERROR"
-      );
-    };
-
-    const handleUnhandledRejection = (event: PromiseRejectionEvent) => {
-      event.preventDefault();
-      notifyCenter(
-        "Taarifa ya Mtandao",
-        "Ombi halikukamilika kwa wakati. Mfumo unaendelea kufanya kazi salama.",
-        "ERROR"
-      );
-    };
-
-    window.addEventListener("error", handleGlobalError);
-    window.addEventListener("unhandledrejection", handleUnhandledRejection);
-
-    return () => {
-      window.alert = origAlert;
-      window.removeEventListener("error", handleGlobalError);
-      window.removeEventListener("unhandledrejection", handleUnhandledRejection);
-    };
+  const setLanguage = useCallback((lang: "en" | "sw") => {
+    setLanguageState(lang);
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(LANG_PREF_KEY, lang);
+    }
   }, []);
 
-  // Clean up legacy demo localStorage keys and restore production store state on mount in ONE single synchronous batch
-  useEffect(() => {
-    try {
-      // Remove any legacy demo keys from previous development iterations
-      localStorage.removeItem("tradepos_store_data_v1");
-      localStorage.removeItem("tradepos_store_data_v2");
-      localStorage.removeItem("tradepos_store_data_v3");
-      localStorage.removeItem("tradepos_store_data_v4");
-      localStorage.removeItem("tradepos_session_user");
-      localStorage.removeItem("tradepos_view_state");
-      localStorage.removeItem("tradepos_current_biz");
-
-      const storedLang = localStorage.getItem("tradepos_lang") as "en" | "sw" | null;
-      if (storedLang === "en" || storedLang === "sw") {
-        setLanguage(storedLang);
-      }
-
-      const savedStore = localStorage.getItem(PROD_STORAGE_KEY);
-      if (savedStore) {
-        const parsed = JSON.parse(savedStore);
-        const legacyTenantIds = ["tenant-kariakoo", "tenant-mlimani", "tenant-dodoma", "tenant-arusha", "tenant-demo"];
-
-        if (Array.isArray(parsed.availableBusinesses)) {
-          const cleanBiz = parsed.availableBusinesses.filter((b: Business) => !legacyTenantIds.includes(b.id));
-          setAvailableBusinesses(cleanBiz);
-        }
-        if (parsed.business && !legacyTenantIds.includes(parsed.business.id)) {
-          setBusiness(parsed.business);
-          if (parsed.currentBranch) setCurrentBranch(parsed.currentBranch);
-        } else {
-          setBusiness(null);
-          setCurrentBranch(null);
-        }
-        if (Array.isArray(parsed.products)) setProducts(parsed.products);
-        if (Array.isArray(parsed.sales)) setSales(parsed.sales);
-        if (Array.isArray(parsed.customers)) setCustomers(parsed.customers);
-        if (Array.isArray(parsed.expenses)) setExpenses(parsed.expenses);
-        if (Array.isArray(parsed.suppliers)) setSuppliers(parsed.suppliers);
-        if (Array.isArray(parsed.purchaseOrders)) setPurchaseOrders(parsed.purchaseOrders);
-        if (Array.isArray(parsed.onlineOrders)) setOnlineOrders(parsed.onlineOrders);
-        if (Array.isArray(parsed.deliveries)) setDeliveries(parsed.deliveries);
-        if (Array.isArray(parsed.warehouses)) setWarehouses(parsed.warehouses);
-        if (parsed.cashRegister) setCashRegister(parsed.cashRegister);
-        if (Array.isArray(parsed.stockMovements)) setStockMovements(parsed.stockMovements);
-        if (Array.isArray(parsed.employees)) {
-          const cleanEmps = parsed.employees.filter((emp: EmployeeAccount) => !legacyTenantIds.includes(emp.tenantId));
-          setEmployees(cleanEmps);
-        }
-        if (Array.isArray(parsed.supportTickets)) {
-          const cleanTkts = parsed.supportTickets.filter((t: SupportTicket) => !legacyTenantIds.includes(t.tenantId));
-          setSupportTickets(cleanTkts);
-        }
-        if (Array.isArray(parsed.dailyReports)) setDailyReports(parsed.dailyReports);
-        if (Array.isArray(parsed.notifications)) setNotifications(parsed.notifications);
-        if (Array.isArray(parsed.auditLogs)) setAuditLogs(parsed.auditLogs);
-        if (typeof parsed.isDayClosed === "boolean") setIsDayClosed(parsed.isDayClosed);
-        if (typeof parsed.activeDayLabel === "string") setActiveDayLabel(parsed.activeDayLabel);
-      }
-
-      const storedUser = localStorage.getItem(PROD_USER_KEY);
-      const storedView = localStorage.getItem(PROD_VIEW_KEY);
-      const storedModule = localStorage.getItem(PROD_MODULE_KEY);
-
-      if (storedUser) {
-        const parsedUser: User = JSON.parse(storedUser);
-        const legacyTenantIds = ["tenant-kariakoo", "tenant-mlimani", "tenant-dodoma", "tenant-arusha", "tenant-demo"];
-        if (legacyTenantIds.includes(parsedUser.businessId)) {
-          try {
-            localStorage.removeItem(PROD_USER_KEY);
-          } catch (e) {}
-          setUser(null);
-          setViewStateInternal("landing");
-        } else {
-          setUser(parsedUser);
-          if (storedView === "app" || !storedView) {
-            setViewStateInternal("app");
-          }
-          const isSuper = parsedUser.role === "SUPER_ADMIN";
-          const isValidSuperMod = storedModule && [
-            "admin-dashboard",
-            "dashboard",
-            "super-admin",
-            "admin-tenants",
-            "admin-users",
-            "admin-support",
-            "audit-logs",
-            "notifications",
-            "settings",
-            "help"
-          ].includes(storedModule);
-          if (isSuper) {
-            if (storedModule === "notifications") {
-              setActiveModuleInternal("admin-dashboard");
-            } else {
-              setActiveModuleInternal(isValidSuperMod ? storedModule : "admin-dashboard");
-            }
-          } else if (storedModule) {
-            setActiveModuleInternal(storedModule);
-          } else {
-            setActiveModuleInternal("dashboard");
-          }
-        }
-      } else {
-        setViewStateInternal("landing");
-      }
-    } catch (e) {
-      // safe fallback
-    }
-    setIsHydrated(true);
-  }, []);
-
-  // Automatically persist production store data to localStorage whenever records change
-  useEffect(() => {
-    if (!isHydrated) return;
-    try {
-      localStorage.setItem(
-        PROD_STORAGE_KEY,
-        JSON.stringify({
-          availableBusinesses,
-          business,
-          currentBranch,
-          products,
-          sales,
-          customers,
-          expenses,
-          suppliers,
-          purchaseOrders,
-          onlineOrders,
-          deliveries,
-          warehouses,
-          cashRegister,
-          stockMovements,
-          employees,
-          supportTickets,
-          dailyReports,
-          notifications,
-          auditLogs,
-          isDayClosed,
-          activeDayLabel,
-        })
-      );
-    } catch (e) {}
-  }, [
-    isHydrated,
-    availableBusinesses,
-    business,
-    currentBranch,
-    products,
-    sales,
-    customers,
-    expenses,
-    suppliers,
-    purchaseOrders,
-    onlineOrders,
-    deliveries,
-    warehouses,
-    cashRegister,
-    stockMovements,
-    employees,
-    supportTickets,
-    dailyReports,
-    notifications,
-    auditLogs,
-    isDayClosed,
-    activeDayLabel,
-  ]);
-
-  const appendAuditLog = (action: string, details: string, actorName?: string) => {
-    const newLog: AuditLog = {
-      id: "log-" + Date.now() + "-" + Math.floor(Math.random() * 1000),
-      tenantId: business?.id || "tenant-default",
-      userName: actorName || user?.name || "System",
-      action,
-      details,
-      timestamp: new Date().toISOString().replace("T", " ").slice(0, 16),
-    };
-    setAuditLogs((prev) => [newLog, ...prev]);
-  };
-
-  const changeLanguage = (lang: "en" | "sw") => {
-    setLanguage(lang);
-    try {
-      localStorage.setItem("tradepos_lang", lang);
-    } catch (e) {}
-  };
-
-  const switchBusiness = (businessId: string) => {
-    const target = availableBusinesses.find((b) => b.id === businessId);
-    if (!target) return;
-    setBusiness(target);
-    setCurrentBranch(target.branches[0] || null);
-    if (user) {
-      const updatedUser = {
-        ...user,
-        businessId: target.id,
-        branchId: target.branches[0]?.id || "",
-      };
-      setUser(updatedUser);
-      try {
-        localStorage.setItem(PROD_USER_KEY, JSON.stringify(updatedUser));
-      } catch (e) {}
-    }
-  };
-
-  const updateBusinessProfile = (updates: Partial<Business>) => {
-    if (!business) return;
-    const updatedBiz: Business = { ...business, ...updates };
-    setBusiness(updatedBiz);
-    setAvailableBusinesses((prev) =>
-      prev.map((b) => (b.id === updatedBiz.id ? updatedBiz : b))
-    );
-    appendAuditLog("SETTINGS_UPDATED", `Updated business profile for ${updatedBiz.name}`);
-  };
-
-  const addBranch = (branchData: { name: string; location: string; phone?: string }) => {
-    if (!business) return;
-    const newBranch: Branch = {
-      id: "br-" + Date.now(),
-      name: branchData.name.trim(),
-      location: branchData.location.trim(),
-      isMain: business.branches.length === 0,
-      phone: branchData.phone || business.phone || "",
-    };
-    const updatedBiz: Business = {
-      ...business,
-      branches: [...business.branches, newBranch],
-    };
-    setBusiness(updatedBiz);
-    setAvailableBusinesses((prev) =>
-      prev.map((b) => (b.id === updatedBiz.id ? updatedBiz : b))
-    );
-    if (!currentBranch) {
-      setCurrentBranch(newBranch);
-    }
-    appendAuditLog("BRANCH_CREATED", `Added branch ${newBranch.name}`);
-  };
-
-  const addWarehouse = (whData: { name: string; location: string; manager: string }) => {
-    if (!business) return;
-    const newWh: Warehouse = {
-      id: "wh-" + Date.now(),
-      tenantId: business.id,
-      name: whData.name.trim(),
-      location: whData.location.trim(),
-      manager: whData.manager.trim(),
-      stockValue: 0,
-      totalItems: 0,
-    };
-    setWarehouses((prev) => [...prev, newWh]);
-    appendAuditLog("WAREHOUSE_CREATED", `Added warehouse ${newWh.name}`);
-  };
-
-  const loginUser = async (emailOrPhone: string, role = "OWNER", password?: string): Promise<boolean> => {
-    const cleanInput = emailOrPhone.trim();
-    if (!cleanInput) return false;
-
-    // 1. Authenticate against server-side endpoint with timing-attack & brute-force protection
-    try {
-      const res = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ identifier: cleanInput, password }),
-      });
-
-      const data = await res.json().catch(() => ({}));
-
-      if (res.status === 429) {
-        notifyCenter("Ulinzi wa Mfumo", data.error || "Majaribio mengi mno. Subiri sekunde 60.", "WARNING");
-        return false;
-      }
-
-      if (data.success && data.user && data.user.role === "SUPER_ADMIN") {
-        setUser(data.user);
-        setViewState("app");
-        setActiveModule("admin-dashboard");
-        appendAuditLog("LOGIN_SUCCESS", `Super Admin signed in (${data.user.email})`, "Platform Super Admin");
-        notifyCenter("Super Admin", "Umeingia kama Platform Super Admin.", "SUCCESS");
-        try {
-          localStorage.setItem(PROD_USER_KEY, JSON.stringify(data.user));
-          localStorage.setItem(PROD_VIEW_KEY, "app");
-          localStorage.setItem(PROD_MODULE_KEY, "admin-dashboard");
-        } catch (e) {}
-        return true;
-      }
-
-      if (res.status === 401) {
-        notifyCenter("Hitilafu ya Kuingia", data.error || "Nenosiri la Admin si sahihi.", "ERROR");
-        return false;
-      }
-    } catch (err) {
-      console.warn("Server auth unreachable, checking registered staff credentials:", err);
-    }
-
-    const lowerInput = cleanInput.toLowerCase();
-    const matchedEmployee = employees.find(
-      (e) =>
-        e.email.toLowerCase() === lowerInput ||
-        e.phone.replace(/\s+/g, "") === lowerInput.replace(/\s+/g, "") ||
-        e.name.toLowerCase() === lowerInput
-    );
-
-    if (!matchedEmployee) {
-      notifyCenter(
-        "Hitilafu ya Kuingia",
-        "Akaunti hii haijasajiliwa. Tafadhali jisajili au wasiliana na mmiliki wa duka.",
-        "ERROR"
-      );
-      return false;
-    }
-
-    if (password && matchedEmployee.password && matchedEmployee.password !== password) {
-      notifyCenter("Hitilafu ya Kuingia", "Nenosiri si sahihi.", "ERROR");
-      return false;
-    }
-
-    const empBiz = availableBusinesses.find((b) => b.id === matchedEmployee.tenantId) || business;
-    if (!empBiz) {
-      notifyCenter("Hitilafu ya Kuingia", "Biashara ya mtumiaji haijapatikana.", "ERROR");
-      return false;
-    }
-
-    const empBranch = empBiz.branches.find((br) => br.name === matchedEmployee.branch) || empBiz.branches[0];
-    setBusiness(empBiz);
-    setCurrentBranch(empBranch);
-
-    const loggedUser: User = {
-      id: matchedEmployee.id,
-      name: matchedEmployee.name,
-      email: matchedEmployee.email,
-      phone: matchedEmployee.phone,
-      role: matchedEmployee.role,
-      avatar: matchedEmployee.avatar,
-      pin: matchedEmployee.pin,
-      businessId: empBiz.id,
-      branchId: empBranch?.id || "",
-    };
-
-    setUser(loggedUser);
-    setViewState("app");
-    const nextMod = loggedUser.role === "SUPER_ADMIN" ? "admin-dashboard" : "dashboard";
-    setActiveModule(nextMod);
-    appendAuditLog("LOGIN_SUCCESS", `User ${loggedUser.name} signed in`, loggedUser.name);
-    notifyCenter(
-      "Karibu Kwenye Mfumo",
-      `Umeingia kikamilifu kama ${loggedUser.name} (${loggedUser.role}).`,
-      "SUCCESS"
-    );
-    try {
-      localStorage.setItem(PROD_USER_KEY, JSON.stringify(loggedUser));
-      localStorage.setItem(PROD_VIEW_KEY, "app");
-      localStorage.setItem(PROD_MODULE_KEY, nextMod);
-    } catch (e) {}
-
-    return true;
-  };
-
-  const addEmployee = (empData: Omit<EmployeeAccount, "id" | "tenantId" | "status" | "lastActive">) => {
-    if (!business) return;
-    const newEmp: EmployeeAccount = {
-      ...empData,
-      id: "emp-" + Date.now(),
-      tenantId: business.id,
-      status: "Active",
-      lastActive: "Sasa hivi",
-    };
-    setEmployees((prev) => [...prev, newEmp]);
-    appendAuditLog("EMPLOYEE_ADDED", `Added staff account: ${newEmp.name} (${newEmp.role})`);
-    notifyCenter(
-      "Mfanyakazi Ameongezwa",
-      `Akaunti ya ${newEmp.name} (${newEmp.role}) imefunguliwa kikamilifu.`,
-      "SUCCESS"
-    );
-  };
-
-  const switchEmployeeAccount = (employeeId: string) => {
-    const targetEmp = employees.find((e) => e.id === employeeId);
-    if (!targetEmp) return;
-    const switchedUser: User = {
-      id: targetEmp.id,
-      name: targetEmp.name,
-      email: targetEmp.email,
-      phone: targetEmp.phone,
-      role: targetEmp.role,
-      businessId: business?.id || "",
-      branchId: currentBranch?.id || "",
-    };
-    setUser(switchedUser);
-    const nextMod = switchedUser.role === "SUPER_ADMIN" ? "admin-dashboard" : "dashboard";
-    setActiveModule(nextMod);
-    notifyCenter(
-      "Akaunti Imebadilishwa",
-      `Sasa unatumia akaunti ya ${switchedUser.name} (${switchedUser.role}).`,
-      "INFO"
-    );
-    try {
-      localStorage.setItem(PROD_USER_KEY, JSON.stringify(switchedUser));
-    } catch (e) {}
-  };
-
-  const adminUpdateEmployee = (empId: string, updates: Partial<EmployeeAccount>) => {
-    setEmployees((prev) =>
-      prev.map((e) => {
-        if (e.id === empId) {
-          const updated = { ...e, ...updates };
-          appendAuditLog(
-            "USER_MODIFIED",
-            `Admin updated user ${e.name} (${e.email}): ${JSON.stringify(updates)}`,
-            "Platform Super Admin"
-          );
-          return updated;
-        }
-        return e;
-      })
-    );
-    notifyCenter("Taarifa ya Mtumiaji", "Akaunti ya mtumiaji imesasishwa kikamilifu.", "SUCCESS");
-  };
-
-  const adminResetCredentials = (empId: string, newPassword?: string, newPin?: string) => {
-    const emp = employees.find((e) => e.id === empId);
-    if (!emp) {
-      notifyCenter("Hitilafu", "Mtumiaji hakupatikana kwenye mfumo.", "ERROR");
-      return { success: false, message: "Mtumiaji hakupatikana." };
-    }
-    const updates: Partial<EmployeeAccount> = {};
-    if (newPassword) updates.password = newPassword;
-    if (newPin) updates.pin = newPin;
-    updates.status = "Active";
-
-    setEmployees((prev) =>
-      prev.map((e) => (e.id === empId ? { ...e, ...updates } : e))
-    );
-
-    appendAuditLog(
-      "SECURITY_CREDENTIALS_RESET",
-      `Super Admin reset credentials for ${emp.name} (${emp.email}). PIN/Password updated.`,
-      "Platform Super Admin"
-    );
-
-    notifyCenter(
-      "Nenosiri / PIN Imewekwa Upya",
-      `Nenosiri au PIN ya ${emp.name} imebadilishwa kikamilifu.`,
-      "SUCCESS"
-    );
-    return { success: true, message: "Credentials zimefanikiwa kusasishwa." };
-  };
-
-  const adminExtendSubscription = (
-    tenantId: string,
-    daysToAdd: number,
-    newStatus: 'ACTIVE' | 'EXPIRED' | 'SUSPENDED' = 'ACTIVE'
-  ) => {
-    const targetBiz = availableBusinesses.find((b) => b.id === tenantId) || (business?.id === tenantId ? business : null);
-    if (!targetBiz) return;
-
-    const currentExpiry = targetBiz.subscriptionExpiry ? new Date(targetBiz.subscriptionExpiry) : new Date();
-    const baseDate = currentExpiry > new Date() ? currentExpiry : new Date();
-    baseDate.setDate(baseDate.getDate() + daysToAdd);
-    const newExpiryStr = baseDate.toISOString().split("T")[0];
-
-    const updatedBiz: Business = {
-      ...targetBiz,
-      subscriptionExpiry: newExpiryStr,
-      subscriptionStatus: newStatus,
-    };
-
-    setAvailableBusinesses((prev) =>
-      prev.map((b) => (b.id === tenantId ? updatedBiz : b))
-    );
-
-    if (business?.id === tenantId) {
-      setBusiness(updatedBiz);
-    }
-
-    appendAuditLog(
-      "SUBSCRIPTION_EXTENDED",
-      `Super Admin extended subscription for ${targetBiz.name} by ${daysToAdd} days (Until ${newExpiryStr}) with status ${newStatus}.`,
-      "Platform Super Admin"
-    );
-
-    notifyCenter(
-      "Usajili Umeongezwa",
-      `${targetBiz.name}: Siku +${daysToAdd} zimeongezwa. Tarehe mpya ya mwisho: ${newExpiryStr}.`,
-      "SUCCESS"
-    );
-  };
-
-  const adminUpdateTicket = (ticketId: string, updates: Partial<SupportTicket>) => {
-    setSupportTickets((prev) =>
-      prev.map((t) => {
-        if (t.id === ticketId) {
-          const updated = {
-            ...t,
-            ...updates,
-            resolvedAt: updates.status === "RESOLVED" ? new Date().toLocaleString() : t.resolvedAt,
-            assignedTo: updates.assignedTo || t.assignedTo || "Platform Super Admin",
-          };
-          appendAuditLog(
-            "SUPPORT_TICKET_UPDATED",
-            `Ticket ${t.ticketNumber} updated to status: ${updated.status}. Notes: ${updated.resolutionNotes || "None"}`,
-            "Platform Super Admin"
-          );
-          return updated;
-        }
-        return t;
-      })
-    );
-    notifyCenter("Tiketi ya Msaada", "Taarifa za tiketi zimesasishwa.", "SUCCESS");
-  };
-
-  const adminCreateTicket = (ticketData: Omit<SupportTicket, 'id' | 'ticketNumber' | 'createdAt'>) => {
-    const newTicket: SupportTicket = {
-      ...ticketData,
-      id: "tkt-" + Date.now(),
-      ticketNumber: "TKT-" + Math.floor(1000 + Math.random() * 9000),
-      createdAt: new Date().toLocaleString(),
-    };
-    setSupportTickets((prev) => [newTicket, ...prev]);
-    appendAuditLog(
-      "SUPPORT_TICKET_CREATED",
-      `Created ticket ${newTicket.ticketNumber} for ${newTicket.tenantName}: ${newTicket.title}`,
-      "Platform Super Admin"
-    );
-    notifyCenter("Tiketi Imefunguliwa", `Tiketi #${newTicket.ticketNumber} imeandikishwa kikamilifu.`, "SUCCESS");
-  };
-
-  const adminImpersonateStore = (tenantId: string) => {
-    const targetBiz = availableBusinesses.find((b) => b.id === tenantId);
-    if (!targetBiz) {
-      notifyCenter("Hitilafu", "Duka halikupatikana.", "ERROR");
-      return;
-    }
-    setImpersonatingTenantId(tenantId);
-    setBusiness(targetBiz);
-    if (targetBiz.branches.length > 0) {
-      setCurrentBranch(targetBiz.branches[0]);
-    }
-    setActiveModule("dashboard");
-    appendAuditLog(
-      "SUPPORT_IMPERSONATION_START",
-      `Super Admin entered diagnostic support mode for store: ${targetBiz.name} (${targetBiz.id})`,
-      "Platform Super Admin"
-    );
-    notifyCenter(
-      "Hali ya Msaada (Support Mode)",
-      `Umeingia kukagua duka la "${targetBiz.name}". Unaweza kurudi Super Admin wakati wowote.`,
-      "INFO"
-    );
-  };
-
-  const adminExitImpersonation = () => {
-    setImpersonatingTenantId(null);
-    const superAdminUser: User = {
-      id: "usr-admin",
-      name: "Platform Super Admin (Crest Group)",
-      email: "crestgroup@gmail.com",
-      phone: "+255 700 000 000",
-      role: "SUPER_ADMIN",
-      businessId: "system",
-      branchId: "global",
-    };
-    setUser(superAdminUser);
-    setActiveModule("admin-dashboard");
-    appendAuditLog(
-      "SUPPORT_IMPERSONATION_END",
-      "Super Admin exited diagnostic mode and returned to Root Console.",
-      "Platform Super Admin"
-    );
-    notifyCenter("Console ya Super Admin", "Umerudi kwenye jopo kuu la Super Admin.", "INFO");
-  };
-
-  const updateUserProfile = (updates: Partial<User> & { newPassword?: string; newPin?: string }) => {
-    if (!user) return;
-    const updatedUser: User = {
-      ...user,
-      ...updates,
-    };
-    setUser(updatedUser);
-    try {
-      localStorage.setItem(PROD_USER_KEY, JSON.stringify(updatedUser));
-    } catch (e) {}
-
-    // Update in employees list to keep avatar, PIN and credentials synchronized
-    setEmployees((prev) =>
-      prev.map((emp) => {
-        if (emp.id === user.id || emp.email.toLowerCase() === user.email.toLowerCase()) {
-          return {
-            ...emp,
-            name: updates.name || emp.name,
-            email: updates.email || emp.email,
-            phone: updates.phone || emp.phone,
-            avatar: updates.avatar !== undefined ? updates.avatar : emp.avatar,
-            pin: updates.newPin || updates.pin || emp.pin,
-            password: updates.newPassword || emp.password,
-          };
-        }
-        return emp;
-      })
-    );
-
-    appendAuditLog("USER_MODIFIED", `User ${updatedUser.name} updated profile settings and picture`, updatedUser.name);
-    notifyCenter("Wasifu Umesasishwa", "Taarifa zako za wasifu na picha zimehifadhiwa kikamilifu.", "SUCCESS");
-  };
-
-  const submitDailyReport = (notes?: string, actualCashCounted?: number) => {
-    if (!business) return undefined;
-    const validSales = sales.filter(
-      (s) => s.status !== "REFUNDED" && s.createdAt.startsWith(activeDayLabel)
-    );
-    const todayExpenses = expenses.filter((e) => e.date === activeDayLabel);
-
-    const totalSalesVal = validSales.reduce((a, b) => a + b.total, 0);
-    const cashSalesVal = validSales
-      .filter((s) => s.paymentMethod === "CASH")
-      .reduce((a, b) => a + b.total, 0);
-    const mobileSalesVal = validSales
-      .filter((s) => ["MPESA", "AIRTEL_MONEY", "MIXX", "HALOPESA"].includes(s.paymentMethod))
-      .reduce((a, b) => a + b.total, 0);
-    const creditSalesVal = validSales
-      .filter((s) => s.paymentMethod === "CREDIT")
-      .reduce((a, b) => a + b.total, 0);
-
-    const totalExpensesVal = todayExpenses.reduce((a, b) => a + b.amount, 0);
-    const expectedCashVal =
-      cashRegister.openingBalance +
-      (cashSalesVal > 0 ? cashSalesVal : cashRegister.cashSales) +
-      cashRegister.cashDeposits -
-      cashRegister.cashExpenses -
-      cashRegister.cashWithdrawals;
-    const countedCash = actualCashCounted !== undefined ? actualCashCounted : cashRegister.actualCash;
-    const varianceVal = countedCash - expectedCashVal;
-
-    const soldMap: { [name: string]: { name: string; quantity: number; revenue: number } } = {};
-    validSales.forEach((s) => {
-      s.items.forEach((item) => {
-        if (!soldMap[item.productName]) {
-          soldMap[item.productName] = { name: item.productName, quantity: 0, revenue: 0 };
-        }
-        soldMap[item.productName].quantity += item.quantity;
-        soldMap[item.productName].revenue += item.total;
-      });
-    });
-    const soldItemsList = Object.values(soldMap).sort((a, b) => b.quantity - a.quantity);
-    const totalUnits = soldItemsList.reduce((a, b) => a + b.quantity, 0);
-
-    const totalUnitsInStore = products.reduce((a, b) => a + b.stockQuantity, 0);
-    const lowStockCount = products.filter((p) => p.stockQuantity <= p.minStock).length;
-
-    const now = new Date();
-    const newReport: DailyShiftReport = {
-      id: "rep-" + Date.now(),
-      tenantId: business.id,
-      branchName: currentBranch?.name || business.branches[0]?.name || "Tawi Kuu",
-      submittedBy: user?.name || "Mhudumu",
-      staffRole: user?.role || "CASHIER",
-      submittedAt: `${activeDayLabel} ${now.toTimeString().slice(0, 5)}`,
-      date: activeDayLabel,
-      totalSales: totalSalesVal,
-      cashSales: cashSalesVal,
-      mobileSales: mobileSalesVal,
-      creditSales: creditSalesVal,
-      totalExpenses: totalExpensesVal,
-      expectedCash: expectedCashVal,
-      actualCashCounted: countedCash,
-      variance: varianceVal,
-      totalUnitsSold: totalUnits,
-      soldItems: soldItemsList,
-      dailyExpenses: todayExpenses.slice(0, 20).map((e) => ({
-        category: e.category,
-        description: e.title || e.description || e.category,
-        amount: e.amount,
-        paymentMethod: e.paymentMethod || "CASH",
-      })),
-      remainingStockSummary: {
-        totalProductsCount: products.length,
-        totalUnitsInStore,
-        lowStockCount,
-        stockSnapshot: products.map((p) => ({
-          id: p.id,
-          name: p.name,
-          remainingQty: p.stockQuantity,
-          minStock: p.minStock,
-          unit: p.unit,
-        })),
-      },
-      notes:
-        notes ||
-        "Siku imefungwa (Funga Mauzo): Mahesabu ya mauzo, matumizi ya leo na stoo iliyobaki yametumwa automatically kwa Boss.",
-      status: "PENDING_REVIEW",
-    };
-
-    setDailyReports((prev) => [newReport, ...prev]);
-    setIsDayClosed(true);
-
-    notifyCenter(
-      `Siku Imefungwa (${activeDayLabel})`,
-      `Ripoti ya Mauzo (TZS ${totalSalesVal.toLocaleString()}) na Matumizi (TZS ${totalExpensesVal.toLocaleString()}) imetumwa kwa Mwenye Duka.`,
-      "SUCCESS"
-    );
-    appendAuditLog("DAY_CLOSED", `Closed daily sales for ${activeDayLabel}`);
-
-    return newReport;
-  };
-
-  const closeDayAndSendToBoss = (notes?: string) => {
-    return submitDailyReport(notes);
-  };
-
-  const startNewDay = () => {
-    const yesterdayStr = getOffsetDateStr(1);
-    const todayStr = getOffsetDateStr(0);
-    setSales((prev) =>
-      prev.map((s) =>
-        s.createdAt.startsWith(activeDayLabel)
-          ? { ...s, createdAt: `${yesterdayStr}T${s.createdAt.split("T")[1] || "17:30:00Z"}` }
-          : s
-      )
-    );
-    setExpenses((prev) =>
-      prev.map((e) => (e.date === activeDayLabel ? { ...e, date: yesterdayStr } : e))
-    );
-    setActiveDayLabel(todayStr);
-    setIsDayClosed(false);
-    setCashRegister((prev) => ({
-      ...prev,
-      cashSales: 0,
-      cashExpenses: 0,
-      isOpen: true,
-      openedAt: `${todayStr} 08:00`,
-    }));
-    notifyCenter(
-      "Siku Mpya Imeanza",
-      `Daftari la mauzo na matumizi ya leo (${todayStr}) limefunguliwa.`,
-      "SUCCESS"
-    );
-  };
-
-  const approveDailyReport = (reportId: string) => {
-    setDailyReports((prev) =>
-      prev.map((r) =>
-        r.id === reportId
-          ? {
-              ...r,
-              status: "APPROVED",
-              approvedBy: user?.name || "Owner",
-              approvedAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-            }
-          : r
-      )
-    );
-    notifyCenter(
-      "Ripoti Imethibitishwa",
-      "Ripoti ya siku imekaguliwa na kuthibitishwa na Mwenye Duka.",
-      "SUCCESS"
-    );
-  };
-
-  const logoutUser = () => {
+  const clearStoreState = useCallback(() => {
     setUser(null);
-    setViewState("landing");
-    try {
-      localStorage.removeItem(PROD_USER_KEY);
-      localStorage.setItem(PROD_VIEW_KEY, "landing");
-    } catch (e) {}
-  };
-
-  const registerBusiness = (accountData: any, businessData: any, plan: any) => {
-    const newTenantId = "tenant-" + Date.now();
-    const mainBranch: Branch = {
-      id: "br-" + Date.now(),
-      name: businessData.branchName || `${businessData.location || "Main"} Branch (HQ)`,
-      location: businessData.location || "Tanzania",
-      isMain: true,
-      phone: accountData.phone || "",
-    };
-
-    const newBusiness: Business = {
-      id: newTenantId,
-      name: businessData.name || "Biashara Yangu",
-      businessType: businessData.type || "Retail Shop",
-      location: businessData.location || "Tanzania",
-      currency: "TZS",
-      taxRate: 18,
-      phone: accountData.phone || "",
-      email: accountData.email || "",
-      subscriptionPlan: plan || "PROFESSIONAL",
-      subscriptionStatus: "ACTIVE",
-      subscriptionExpiry: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
-      branches: [mainBranch],
-    };
-
-    const ownerId = "emp-" + Date.now();
-    const newUser: User = {
-      id: ownerId,
-      name: accountData.name || "Mmiliki wa Duka",
-      email: accountData.email || "",
-      phone: accountData.phone || "",
-      role: "OWNER",
-      businessId: newTenantId,
-      branchId: mainBranch.id,
-    };
-
-    const ownerEmployee: EmployeeAccount = {
-      id: ownerId,
-      tenantId: newTenantId,
-      name: newUser.name,
-      email: newUser.email,
-      phone: newUser.phone,
-      pin: accountData.pin || "1234",
-      password: accountData.password || "",
-      role: "OWNER",
-      branch: mainBranch.name,
-      status: "Active",
-      lastActive: "Sasa hivi",
-    };
-
-    // Start with clean empty data for the newly registered business
-    setBusiness(newBusiness);
-    setAvailableBusinesses((prev) => [newBusiness, ...prev.filter((b) => b.id !== newTenantId)]);
-    setCurrentBranch(mainBranch);
-    setUser(newUser);
-    setViewState("app");
-    setActiveModule("dashboard");
-    setEmployees((prev) => [ownerEmployee, ...prev.filter((e) => e.id !== ownerId)]);
+    setBusiness(null);
+    setAvailableBusinesses([]);
+    setCurrentBranchState(null);
     setProducts([]);
     setSales([]);
     setCustomers([]);
@@ -1128,444 +336,1270 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setOnlineOrders([]);
     setDeliveries([]);
     setWarehouses([]);
+    setCashRegister(makeInitialCashRegister());
     setStockMovements([]);
+    setEmployees([]);
+    setGlobalUsers([]);
     setDailyReports([]);
     setNotifications([]);
-    setCashRegister(emptyCashRegister);
-    setIsDayClosed(false);
-    setActiveDayLabel(getOffsetDateStr(0));
+    setAuditLogs([]);
+    setSupportTickets([]);
+    setAdminPayments([]);
+    setSystemHealth(null);
+    setImpersonatingTenantId(null);
+  }, []);
 
-    appendAuditLog("BUSINESS_REGISTERED", `Registered business ${newBusiness.name}`, newUser.name);
-    notifyCenter(
-      "Biashara Imesajiliwa",
-      `Karibu ${newBusiness.name}! Akaunti yako imefunguliwa kikamilifu.`,
-      "SUCCESS"
-    );
-
+  const loadAdminOverview = useCallback(async () => {
     try {
-      localStorage.setItem(PROD_USER_KEY, JSON.stringify(newUser));
-      localStorage.setItem(PROD_VIEW_KEY, "app");
-      localStorage.setItem(PROD_MODULE_KEY, "dashboard");
-    } catch (e) {}
-  };
-
-  const addProduct = (prodData: Omit<Product, "id" | "tenantId">) => {
-    const tenantId = business?.id || "tenant-default";
-    const newProduct: Product = {
-      ...prodData,
-      id: "prod-" + Date.now() + "-" + Math.floor(Math.random() * 1000),
-      tenantId,
-    };
-    setProducts((prev) => [newProduct, ...prev]);
-    appendAuditLog("PRODUCT_ADDED", `Added product ${newProduct.name} (${newProduct.stockQuantity} ${newProduct.unit})`);
-    return newProduct;
-  };
-
-  const updateProduct = (updated: Product) => {
-    setProducts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
-    appendAuditLog("PRODUCT_UPDATED", `Updated product ${updated.name}`);
-  };
-
-  const deleteProduct = (id: string) => {
-    const target = products.find((p) => p.id === id);
-    setProducts((prev) => prev.filter((p) => p.id !== id));
-    if (target) {
-      appendAuditLog("PRODUCT_DELETED", `Removed product ${target.name}`);
-      notifyCenter("Bidhaa Imeondolewa", `${target.name} imeondolewa kwenye orodha ya stoo.`, "INFO");
+      const res = await fetch("/api/admin", { cache: "no-store" });
+      if (!res.ok) return;
+      const json = (await res.json()) as {
+        businesses?: Business[];
+        users?: EmployeeAccount[];
+        supportTickets?: SupportTicket[];
+        payments?: AdminPaymentRecord[];
+        auditLogs?: AuditLog[];
+        systemHealth?: SystemHealthStats;
+      };
+      setAvailableBusinesses(json.businesses || []);
+      setGlobalUsers(json.users || []);
+      setSupportTickets(json.supportTickets || []);
+      setAdminPayments(json.payments || []);
+      if (json.auditLogs) setAuditLogs(json.auditLogs);
+      if (json.systemHealth) setSystemHealth(json.systemHealth);
+    } catch {
+      // Ignore silent fetch error cleanly
     }
-  };
+  }, []);
 
-  const processSale = (saleData: Omit<Sale, "id" | "tenantId" | "createdAt" | "saleNumber">) => {
-    const tenantId = business?.id || "tenant-default";
-    const saleNum = "INV-" + (1001 + sales.length);
-    const nowTime = new Date().toTimeString().slice(0, 8);
-    const newSale: Sale = {
-      ...saleData,
-      id: "sale-" + Date.now(),
-      tenantId,
-      saleNumber: saleNum,
-      createdAt: `${activeDayLabel}T${nowTime}Z`,
-    };
+  const refreshStoreData = useCallback(
+    async (branchOverrideId?: string) => {
+      try {
+        const params = new URLSearchParams();
+        if (branchOverrideId) params.set("branchId", branchOverrideId);
+        params.set("date", activeDayLabel);
 
-    // Decrease stock
-    setProducts((prev) =>
-      prev.map((prod) => {
-        const itemSold = saleData.items.find((i) => i.productId === prod.id);
-        if (itemSold) {
-          const newQty = Math.max(0, prod.stockQuantity - itemSold.quantity);
-          return { ...prod, stockQuantity: newQty };
-        }
-        return prod;
-      })
-    );
-
-    // Record Stock Movement (OUT) for each sold item
-    const newMovements: StockMovement[] = saleData.items.map((it) => ({
-      id: "mov-" + Date.now() + "-" + Math.floor(Math.random() * 1000),
-      tenantId,
-      branchId: saleData.branchId,
-      productId: it.productId,
-      productName: it.productName,
-      type: "OUT",
-      quantity: it.quantity,
-      reason: saleData.paymentMethod === "CASH" ? "QUICK_CASH_SALE" : "SALE",
-      unitCost: it.price,
-      totalValue: it.total,
-      recordedBy: saleData.cashierName || user?.name || "Mhudumu",
-      notes: `Mauzo ${saleNum} (${saleData.paymentMethod})`,
-      createdAt: new Date().toISOString(),
-    }));
-    setStockMovements((prev) => [...newMovements, ...prev]);
-
-    // Update cash register if cash
-    if (saleData.paymentMethod === "CASH") {
-      setCashRegister((prev) => ({
-        ...prev,
-        cashSales: prev.cashSales + saleData.paidAmount,
-        actualCash: prev.actualCash + saleData.paidAmount,
-      }));
-    }
-
-    // Update Customer spending & credit/debt balance automatically
-    if (saleData.customerName && saleData.customerName.trim() !== "") {
-      const custNameClean = saleData.customerName.trim();
-      const debtAdded =
-        saleData.paymentMethod === "CREDIT"
-          ? Math.max(0, saleData.total - (saleData.paidAmount || 0))
-          : 0;
-
-      if (custNameClean !== "Mteja wa Dukani" || debtAdded > 0) {
-        setCustomers((prev) => {
-          const exists = prev.some(
-            (c) => c.name.toLowerCase() === custNameClean.toLowerCase()
-          );
-          if (exists) {
-            return prev.map((c) => {
-              if (c.name.toLowerCase() === custNameClean.toLowerCase()) {
-                return {
-                  ...c,
-                  totalSpent: c.totalSpent + saleData.total,
-                  debtBalance: c.debtBalance + debtAdded,
-                  loyaltyPoints: c.loyaltyPoints + Math.max(1, Math.floor(saleData.total / 10000)),
-                  lastPurchaseDate: activeDayLabel,
-                };
-              }
-              return c;
-            });
-          } else {
-            const autoCust: Customer = {
-              id: "cust-" + Date.now(),
-              tenantId,
-              name: custNameClean,
-              phone: "",
-              totalSpent: saleData.total,
-              debtBalance: debtAdded,
-              loyaltyPoints: Math.max(1, Math.floor(saleData.total / 10000)),
-              lastPurchaseDate: activeDayLabel,
-            };
-            return [autoCust, ...prev];
-          }
+        const res = await fetch(`/api/store/bootstrap?${params.toString()}`, {
+          cache: "no-store",
         });
+
+        if (res.status === 401) {
+          clearStoreState();
+          setViewState("landing");
+          return;
+        }
+
+        if (!res.ok) return;
+
+        const payload = (await res.json()) as {
+          authenticated: boolean;
+          isSuperAdmin: boolean;
+          isImpersonating: boolean;
+          user?: User;
+          data?: {
+            business: Business;
+            branches: Branch[];
+            products: Product[];
+            sales: Sale[];
+            customers: Customer[];
+            expenses: Expense[];
+            suppliers: Supplier[];
+            purchaseOrders: PurchaseOrder[];
+            onlineOrders: OnlineOrder[];
+            deliveries: DeliveryItem[];
+            warehouses: Warehouse[];
+            cashRegister: CashRegister;
+            notifications: AppNotification[];
+            auditLogs: AuditLog[];
+            stockMovements: StockMovement[];
+            employees: EmployeeAccount[];
+            supportTickets: SupportTicket[];
+            dailyReports: DailyShiftReport[];
+            activeDayLabel: string;
+          } | null;
+        };
+
+        if (payload.isSuperAdmin && !payload.isImpersonating) {
+          setUser({
+            id: payload.user?.id || "super_admin",
+            name: payload.user?.name || "Platform Administrator",
+            email: payload.user?.email || "",
+            phone: "",
+            role: "SUPER_ADMIN",
+            businessId: "",
+            branchId: "",
+          });
+          setBusiness(null);
+          setImpersonatingTenantId(null);
+          setViewState("app");
+          await loadAdminOverview();
+          return;
+        }
+
+        if (payload.user) {
+          setUser(payload.user);
+        }
+
+        if (payload.data) {
+          const d = payload.data;
+          setBusiness(d.business);
+          setAvailableBusinesses((prev) =>
+            payload.isSuperAdmin ? prev : [d.business]
+          );
+          const matchedBranch =
+            d.branches.find((b) => b.id === (branchOverrideId || payload.user?.branchId)) ||
+            d.branches[0] ||
+            null;
+          setCurrentBranchState(matchedBranch);
+          setProducts(d.products);
+          setSales(d.sales);
+          setCustomers(d.customers);
+          setExpenses(d.expenses);
+          setSuppliers(d.suppliers);
+          setPurchaseOrders(d.purchaseOrders);
+          setOnlineOrders(d.onlineOrders);
+          setDeliveries(d.deliveries);
+          setWarehouses(d.warehouses);
+          setCashRegister(d.cashRegister);
+          setNotifications(d.notifications);
+          setAuditLogs(d.auditLogs);
+          setStockMovements(d.stockMovements);
+          setEmployees(d.employees);
+          setSupportTickets(d.supportTickets);
+          setDailyReports(d.dailyReports);
+          setImpersonatingTenantId(payload.isImpersonating ? d.business.id : null);
+          setViewState("app");
+          if (payload.isSuperAdmin) {
+            await loadAdminOverview();
+          }
+        }
+      } catch {
+        // Network offline - retain current state
+      }
+    },
+    [activeDayLabel, clearStoreState, loadAdminOverview]
+  );
+
+  // Sync queued offline mutations when browser regains connectivity
+  const flushOfflineQueue = useCallback(async () => {
+    const queue = readOfflineQueue();
+    if (queue.length === 0) return;
+
+    const remaining: OfflineMutation[] = [];
+    for (const item of queue) {
+      try {
+        const res = await fetch(item.url, {
+          method: item.method,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(item.body),
+        });
+        if (!res.ok && res.status >= 500) {
+          remaining.push(item);
+        }
+      } catch {
+        remaining.push(item);
       }
     }
 
-    setSales((prev) => [newSale, ...prev]);
-    appendAuditLog("SALE_RECORDED", `Recorded sale ${saleNum} for TZS ${newSale.total.toLocaleString()}`);
-    notifyCenter(
-      "Mauzo Yamerekodiwa",
-      `${saleData.items.map((i) => `${i.productName} (x${i.quantity})`).join(", ")} — Jumla: TZS ${newSale.total.toLocaleString()}.`,
-      "SUCCESS"
-    );
-    return newSale;
-  };
+    writeOfflineQueue(remaining);
+    setOfflineQueueCount(remaining.length);
+    if (remaining.length < queue.length) {
+      await refreshStoreData();
+      notifyCenter(
+        language === "sw" ? "Usawazishaji Umekamilika" : "Sync Complete",
+        language === "sw"
+          ? "Miamala iliyohifadhiwa ukiwa nje ya mtandao imesawazishwa."
+          : "Queued offline records have been synchronized.",
+        "SUCCESS"
+      );
+    }
+  }, [language, notifyCenter, refreshStoreData]);
 
-  const refundSale = (saleId: string) => {
-    setSales((prev) =>
-      prev.map((s) => (s.id === saleId ? { ...s, status: "REFUNDED" } : s))
-    );
-    appendAuditLog("SALE_REFUNDED", `Refunded sale ${saleId}`);
-    notifyCenter("Mauzo Yamerudishwa", "Muamala umerudishwa (Refunded).", "WARNING");
-  };
-
-  const recordStockMovement = (movData: Omit<StockMovement, "id" | "tenantId" | "createdAt">) => {
-    const tenantId = business?.id || "tenant-default";
-    const newMov: StockMovement = {
-      ...movData,
-      id: "mov-" + Date.now() + "-" + Math.floor(Math.random() * 1000),
-      tenantId,
-      createdAt: new Date().toISOString(),
-    };
-    setProducts((prev) =>
-      prev.map((p) => {
-        if (p.id === movData.productId) {
-          const updatedQty =
-            movData.type === "IN"
-              ? p.stockQuantity + movData.quantity
-              : Math.max(0, p.stockQuantity - movData.quantity);
-          return { ...p, stockQuantity: updatedQty };
+  // Initial session hydration on mount (never restores fake user from localStorage)
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        await refreshStoreData();
+      } finally {
+        if (!cancelled) {
+          setIsHydrated(true);
+          setIsLoadingSession(false);
         }
-        return p;
-      })
-    );
-    setStockMovements((prev) => [newMov, ...prev]);
-    appendAuditLog(
-      `STOCK_${movData.type}`,
-      `${movData.type === "IN" ? "Added" : "Removed"} ${movData.quantity} units of ${movData.productName}`
-    );
-    notifyCenter(
-      movData.type === "IN" ? "Stock Imeingizwa Stoo" : "Stock Imetolewa Stoo",
-      `${movData.productName}: ${movData.type === "IN" ? "+" : "-"}${movData.quantity} pcs zimesasishwa stoo.`,
-      "SUCCESS"
-    );
-  };
-
-  const addExpense = (expenseData: Omit<Expense, "id" | "tenantId">) => {
-    const tenantId = business?.id || "tenant-default";
-    const newExp: Expense = {
-      ...expenseData,
-      id: "exp-" + Date.now(),
-      tenantId,
-    };
-    setExpenses((prev) => [newExp, ...prev]);
-    if (expenseData.paymentMethod === "CASH") {
-      setCashRegister((prev) => ({
-        ...prev,
-        cashExpenses: prev.cashExpenses + expenseData.amount,
-        actualCash: Math.max(0, prev.actualCash - expenseData.amount),
-      }));
-    }
-    appendAuditLog("EXPENSE_RECORDED", `Recorded expense: ${expenseData.title} (TZS ${expenseData.amount.toLocaleString()})`);
-    notifyCenter(
-      "Matumizi Yamerekodiwa",
-      `${expenseData.title}: TZS ${expenseData.amount.toLocaleString()} imerekodiwa.`,
-      "SUCCESS"
-    );
-  };
-
-  const addCustomer = (
-    custData: Omit<Customer, "id" | "tenantId" | "totalSpent" | "debtBalance" | "loyaltyPoints"> & {
-      initialDebt?: number;
-    }
-  ) => {
-    const tenantId = business?.id || "tenant-default";
-    const debt = custData.initialDebt || 0;
-    const existing = customers.find(
-      (c) => c.name.trim().toLowerCase() === custData.name.trim().toLowerCase()
-    );
-    if (existing) {
-      if (debt > 0) {
-        addCustomerDebt(existing.id, debt);
       }
-      return;
-    }
-    const newCust: Customer = {
-      name: custData.name,
-      phone: custData.phone,
-      email: custData.email,
-      address: custData.address,
-      id: "cust-" + Date.now(),
-      tenantId,
-      totalSpent: debt,
-      debtBalance: debt,
-      loyaltyPoints: 0,
-      lastPurchaseDate: activeDayLabel,
-    };
-    setCustomers((prev) => [newCust, ...prev]);
-    appendAuditLog("CUSTOMER_ADDED", `Added customer ${newCust.name} (Debt: TZS ${debt.toLocaleString()})`);
-    notifyCenter(
-      "Mteja Amesajiliwa",
-      `${newCust.name} ameongezwa kwenye daftari la wateja.`,
-      "SUCCESS"
-    );
-  };
+    })();
 
-  const payCustomerDebt = (customerId: string, amount: number, method = "CASH") => {
-    if (!amount || amount <= 0) return;
-    const targetCust = customers.find((c) => c.id === customerId);
-    setCustomers((prev) =>
-      prev.map((c) => {
-        if (c.id === customerId) {
-          return {
-            ...c,
-            debtBalance: Math.max(0, c.debtBalance - amount),
-            lastPurchaseDate: activeDayLabel,
-          };
+    const onOnline = () => {
+      setIsOffline(false);
+      void flushOfflineQueue();
+    };
+    const onOffline = () => {
+      setIsOffline(true);
+    };
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, [flushOfflineQueue, refreshStoreData]);
+
+  const enqueueOrSend = useCallback(
+    async (
+      url: string,
+      method: "POST" | "PATCH",
+      body: Record<string, unknown>,
+      allowOfflineQueue = true
+    ): Promise<Response | null> => {
+      if (isOffline) {
+        if (allowOfflineQueue) {
+          const next = [
+            ...readOfflineQueue(),
+            {
+              id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              url,
+              method,
+              body,
+              createdAt: new Date().toISOString(),
+            },
+          ];
+          writeOfflineQueue(next);
+          setOfflineQueueCount(next.length);
         }
-        return c;
-      })
-    );
-    if (method === "CASH") {
-      setCashRegister((prev) => ({
-        ...prev,
-        cashSales: prev.cashSales + amount,
-        actualCash: prev.actualCash + amount,
-      }));
-    }
-    appendAuditLog("DEBT_PAYMENT", `Customer ${customerId} paid TZS ${amount.toLocaleString()} via ${method}`);
-    notifyCenter(
-      "Deni Limelipwa",
-      `${targetCust?.name || "Mteja"} amelipa TZS ${amount.toLocaleString()} (${method}).`,
-      "SUCCESS"
-    );
-  };
-
-  const addCustomerDebt = (customerId: string, amount: number) => {
-    if (!amount || amount <= 0) return;
-    const targetCust = customers.find((c) => c.id === customerId);
-    setCustomers((prev) =>
-      prev.map((c) => {
-        if (c.id === customerId) {
-          return {
-            ...c,
-            debtBalance: c.debtBalance + amount,
-            totalSpent: c.totalSpent + amount,
-            lastPurchaseDate: activeDayLabel,
-          };
+        return null;
+      }
+      try {
+        const res = await fetch(url, {
+          method,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        return res;
+      } catch {
+        if (allowOfflineQueue) {
+          const next = [
+            ...readOfflineQueue(),
+            {
+              id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              url,
+              method,
+              body,
+              createdAt: new Date().toISOString(),
+            },
+          ];
+          writeOfflineQueue(next);
+          setOfflineQueueCount(next.length);
         }
-        return c;
-      })
-    );
-    appendAuditLog("DEBT_ADDED", `Added TZS ${amount.toLocaleString()} debt to customer ${customerId}`);
-    notifyCenter(
-      "Deni Limeongezwa",
-      `Deni la TZS ${amount.toLocaleString()} limeongezwa kwa ${targetCust?.name || "Mteja"}.`,
-      "INFO"
-    );
-  };
+        return null;
+      }
+    },
+    [isOffline]
+  );
 
-  const addSupplier = (supplierData: Omit<Supplier, "id" | "tenantId" | "totalPurchased" | "amountOwed">) => {
-    const tenantId = business?.id || "tenant-default";
-    const newSup: Supplier = {
-      ...supplierData,
-      id: "sup-" + Date.now(),
-      tenantId,
-      totalPurchased: 0,
-      amountOwed: 0,
-      lastPurchaseDate: activeDayLabel,
+  const loginUser = useCallback(
+    async (emailOrPhone: string, roleParam = "OWNER", password = ""): Promise<boolean> => {
+      void roleParam;
+      const cleanId = emailOrPhone.trim();
+      if (!cleanId || !password) {
+        notifyCenter(
+          language === "sw" ? "Taarifa Zinakosekana" : "Credentials Required",
+          language === "sw"
+            ? "Tafadhali weka barua pepe/namba ya simu na nenosiri."
+            : "Please enter your email or phone and password.",
+          "WARNING"
+        );
+        return false;
+      }
+
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: cleanId, password }),
+      });
+
+      const data = (await res.json()) as {
+        success?: boolean;
+        isSuperAdmin?: boolean;
+        user?: User;
+        error?: string;
+      };
+
+      if (!res.ok || !data.success) {
+        notifyCenter(
+          language === "sw" ? "Kuingia Kumekataliwa" : "Sign-In Rejected",
+          data.error ||
+            (language === "sw"
+              ? "Barua pepe au nenosiri si sahihi."
+              : "Invalid credentials."),
+          "ERROR"
+        );
+        return false;
+      }
+
+      if (data.isSuperAdmin) {
+        setActiveModule("admin_dashboard");
+        await refreshStoreData();
+      } else {
+        setActiveModule("dashboard");
+        await refreshStoreData();
+      }
+      return true;
+    },
+    [language, notifyCenter, refreshStoreData]
+  );
+
+  const logoutUser = useCallback(() => {
+    void fetch("/api/auth/logout", { method: "POST" }).finally(() => {
+      clearStoreState();
+      setActiveModule("dashboard");
+      setViewState("landing");
+    });
+  }, [clearStoreState]);
+
+  const registerBusiness = useCallback(
+    async (
+      accountData: RegisterAccountInput,
+      businessData: RegisterBusinessInput,
+      plan: "STARTER" | "PROFESSIONAL" | "BUSINESS" | "ENTERPRISE" | "CUSTOM"
+    ): Promise<boolean> => {
+      try {
+        const res = await fetch("/api/auth/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            owner: accountData,
+            business: businessData,
+            plan,
+          }),
+        });
+        const data = (await res.json()) as { success?: boolean; error?: string };
+        if (!res.ok || !data.success) {
+          notifyCenter(
+            language === "sw" ? "Usajili Umeshindikana" : "Registration Failed",
+            data.error || "Tafadhali hakikisha taarifa zako ni sahihi.",
+            "ERROR"
+          );
+          return false;
+        }
+        await refreshStoreData();
+        setActiveModule("subscription");
+        notifyCenter(
+          language === "sw" ? "Biashara Imesajiliwa!" : "Business Created!",
+          language === "sw"
+            ? "Akaunti yako imeundwa. Kamilisha malipo ya leseni ili kuwasha huduma kamili."
+            : "Your business account is ready. Complete license activation to unlock all features.",
+          "SUCCESS"
+        );
+        return true;
+      } catch {
+        notifyCenter(
+          language === "sw" ? "Hitilafu ya Mtandao" : "Network Error",
+          language === "sw"
+            ? "Imeshindikana kuwasiliana na seva."
+            : "Could not reach server.",
+          "ERROR"
+        );
+        return false;
+      }
+    },
+    [language, notifyCenter, refreshStoreData]
+  );
+
+  const setCurrentBranch = useCallback(
+    (branch: Branch) => {
+      setCurrentBranchState(branch);
+      void refreshStoreData(branch.id);
+    },
+    [refreshStoreData]
+  );
+
+  const switchBusiness = useCallback(
+    (businessId: string) => {
+      if (user?.role === "SUPER_ADMIN") {
+        void (async () => {
+          const res = await fetch("/api/admin", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "impersonate", tenantId: businessId }),
+          });
+          if (res.ok) {
+            setImpersonatingTenantId(businessId);
+            await refreshStoreData();
+          }
+        })();
+      }
+    },
+    [refreshStoreData, user?.role]
+  );
+
+  const updateBusinessProfile = useCallback(
+    (updates: Partial<Business>) => {
+      setBusiness((prev) => (prev ? { ...prev, ...updates } : prev));
+      void enqueueOrSend("/api/business", "PATCH", updates as Record<string, unknown>, false).then(
+        (res) => {
+          if (res?.ok) {
+            void refreshStoreData();
+          }
+        }
+      );
+    },
+    [enqueueOrSend, refreshStoreData]
+  );
+
+  const addBranch = useCallback(
+    (branchData: { name: string; location: string; phone?: string }) => {
+      void fetch("/api/branches", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(branchData),
+      }).then(async (res) => {
+        if (res.ok) {
+          await refreshStoreData();
+        }
+      });
+    },
+    [refreshStoreData]
+  );
+
+  const addWarehouse = useCallback(
+    (whData: { name: string; location: string; manager: string }) => {
+      void fetch("/api/warehouses", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(whData),
+      }).then(async (res) => {
+        if (res.ok) {
+          await refreshStoreData();
+        }
+      });
+    },
+    [refreshStoreData]
+  );
+
+  const addEmployee = useCallback(
+    (emp: Omit<EmployeeAccount, "id" | "tenantId" | "status" | "lastActive">) => {
+      void fetch("/api/employees", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(emp),
+      }).then(async (res) => {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) {
+          notifyCenter(
+            language === "sw" ? "Imeshindikana" : "Failed",
+            data.error || "Imeshindikana kuongeza mfanyakazi.",
+            "ERROR"
+          );
+          return;
+        }
+        await refreshStoreData();
+        notifyCenter(
+          language === "sw" ? "Mfanyakazi Ameongezwa" : "Staff Added",
+          `${emp.name} ameongezwa kikamilifu.`,
+          "SUCCESS"
+        );
+      });
+    },
+    [language, notifyCenter, refreshStoreData]
+  );
+
+  const switchEmployeeAccount = useCallback(
+    async (employeeId: string, pin?: string): Promise<boolean> => {
+      if (!pin) return false;
+      const res = await fetch("/api/auth/switch-profile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          targetUserId: employeeId === "owner" ? "" : employeeId,
+          targetRole: employeeId === "owner" ? "OWNER" : "",
+          pin,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !data.success) {
+        notifyCenter(
+          language === "sw" ? "PIN Si Sahihi" : "Invalid PIN",
+          data.error || "Tafadhali weka PIN sahihi ya mtumiaji huyu.",
+          "ERROR"
+        );
+        return false;
+      }
+      setActiveModule("dashboard");
+      await refreshStoreData();
+      return true;
+    },
+    [language, notifyCenter, refreshStoreData]
+  );
+
+  const addProduct = useCallback(
+    (productData: Omit<Product, "id" | "tenantId">) => {
+      const tempId = `prod-${Date.now()}`;
+      const newProd: Product = {
+        ...productData,
+        id: tempId,
+        tenantId: business?.id || "",
+        branchId: productData.branchId || currentBranch?.id || business?.branches[0]?.id || "",
+      };
+      setProducts((prev) => [newProd, ...prev]);
+
+      void enqueueOrSend(
+        "/api/products",
+        "POST",
+        newProd as unknown as Record<string, unknown>,
+        true
+      ).then((res) => {
+        if (res?.ok) void refreshStoreData();
+      });
+
+      return newProd;
+    },
+    [business?.branches, business?.id, currentBranch?.id, enqueueOrSend, refreshStoreData]
+  );
+
+  const updateProduct = useCallback(
+    (updated: Product) => {
+      setProducts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      void enqueueOrSend(
+        "/api/products",
+        "PATCH",
+        updated as unknown as Record<string, unknown>,
+        true
+      ).then((res) => {
+        if (res?.ok) void refreshStoreData();
+      });
+    },
+    [enqueueOrSend, refreshStoreData]
+  );
+
+  const deleteProduct = useCallback(
+    (id: string) => {
+      setProducts((prev) => prev.filter((p) => p.id !== id));
+      void enqueueOrSend("/api/products", "PATCH", { id, action: "delete" }, true).then((res) => {
+        if (res?.ok) void refreshStoreData();
+      });
+    },
+    [enqueueOrSend, refreshStoreData]
+  );
+
+  const recordStockMovement = useCallback(
+    (movementData: Omit<StockMovement, "id" | "tenantId" | "createdAt">) => {
+      void fetch("/api/stock-movements", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(movementData),
+      }).then(async (res) => {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) {
+          notifyCenter("Stoo", data.error || "Imeshindikana kusasisha stoo.", "ERROR");
+          return;
+        }
+        await refreshStoreData();
+      });
+    },
+    [notifyCenter, refreshStoreData]
+  );
+
+  const processSale = useCallback(
+    (saleData: Omit<Sale, "id" | "tenantId" | "createdAt" | "saleNumber"> & { applyTax?: boolean }) => {
+      const tenantId = business?.id || "";
+      const activeBrId = saleData.branchId || currentBranch?.id || business?.branches[0]?.id || "";
+      const saleNum = `INV-${activeDayLabel.replace(/-/g, "").slice(-6)}-${Math.floor(1000 + Math.random() * 9000)}`;
+      const createdAtStr = buildEatIsoTimestamp(activeDayLabel);
+
+      const newSale: Sale = {
+        ...saleData,
+        id: `sale-${Date.now()}`,
+        tenantId,
+        branchId: activeBrId,
+        saleNumber: saleNum,
+        cashierName: saleData.cashierName || user?.name || "Cashier",
+        createdAt: createdAtStr,
+      };
+
+      // Optimistic local state update for responsive POS UX
+      setSales((prev) => [newSale, ...prev]);
+      setProducts((prev) =>
+        prev.map((prod) => {
+          const soldItem = saleData.items.find((i) => i.productId === prod.id);
+          return soldItem
+            ? { ...prod, stockQuantity: Math.max(0, prod.stockQuantity - soldItem.quantity) }
+            : prod;
+        })
+      );
+
+      if (saleData.paymentMethod === "CASH") {
+        setCashRegister((prev) => ({
+          ...prev,
+          cashSales: prev.cashSales + saleData.paidAmount,
+        }));
+      }
+
+      void enqueueOrSend(
+        "/api/sales",
+        "POST",
+        {
+          items: saleData.items,
+          discount: saleData.discount,
+          paidAmount: saleData.paidAmount,
+          paymentMethod: saleData.paymentMethod,
+          customerName: saleData.customerName,
+          customerPhone: saleData.customerPhone,
+          branchId: activeBrId,
+          businessDate: activeDayLabel,
+          applyTax: saleData.applyTax,
+        },
+        true
+      ).then(async (res) => {
+        if (res && !res.ok) {
+          const errData = (await res.json().catch(() => ({}))) as { error?: string };
+          notifyCenter(
+            language === "sw" ? "Hitilafu ya Mauzo" : "Sale Error",
+            errData.error || "Imeshindikana kuhifadhi mauzo kwenye seva.",
+            "ERROR"
+          );
+          await refreshStoreData();
+        } else if (res?.ok) {
+          await refreshStoreData();
+        }
+      });
+
+      return newSale;
+    },
+    [
+      activeDayLabel,
+      business?.branches,
+      business?.id,
+      currentBranch?.id,
+      enqueueOrSend,
+      language,
+      notifyCenter,
+      refreshStoreData,
+      user?.name,
+    ]
+  );
+
+  const refundSale = useCallback(
+    (saleId: string) => {
+      void fetch("/api/sales/refund", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ saleId }),
+      }).then(async (res) => {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) {
+          notifyCenter("Refund", data.error || "Imeshindikana kurejesha mauzo.", "ERROR");
+          return;
+        }
+        await refreshStoreData();
+        notifyCenter(
+          language === "sw" ? "Marejesho Yamekamilika" : "Refund Completed",
+          language === "sw"
+            ? "Bidhaa zimerudishwa stoo na mahesabu kusawazishwa."
+            : "Stock and ledger balances updated cleanly.",
+          "SUCCESS"
+        );
+      });
+    },
+    [language, notifyCenter, refreshStoreData]
+  );
+
+  const addExpense = useCallback(
+    (expenseData: Omit<Expense, "id" | "tenantId">) => {
+      const targetDate = expenseData.date || activeDayLabel;
+      void enqueueOrSend(
+        "/api/expenses",
+        "POST",
+        { ...expenseData, date: targetDate, branchId: expenseData.branchId || currentBranch?.id },
+        true
+      ).then((res) => {
+        if (res?.ok) void refreshStoreData();
+      });
+    },
+    [activeDayLabel, currentBranch?.id, enqueueOrSend, refreshStoreData]
+  );
+
+  const addCustomer = useCallback(
+    (
+      custData: Omit<Customer, "id" | "tenantId" | "totalSpent" | "debtBalance" | "loyaltyPoints"> & {
+        initialDebt?: number;
+      }
+    ) => {
+      void fetch("/api/customers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...custData,
+          debtBalance: custData.initialDebt || 0,
+        }),
+      }).then(async (res) => {
+        if (res.ok) await refreshStoreData();
+      });
+    },
+    [refreshStoreData]
+  );
+
+  const payCustomerDebt = useCallback(
+    (customerId: string, amount: number, method = "CASH") => {
+      void fetch("/api/customers", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          customerId,
+          action: "pay_debt",
+          amount,
+          paymentMethod: method,
+        }),
+      }).then(async (res) => {
+        if (res.ok) await refreshStoreData();
+      });
+    },
+    [refreshStoreData]
+  );
+
+  const addCustomerDebt = useCallback(
+    (customerId: string, amount: number) => {
+      void fetch("/api/customers", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ customerId, action: "add_debt", amount }),
+      }).then(async (res) => {
+        if (res.ok) await refreshStoreData();
+      });
+    },
+    [refreshStoreData]
+  );
+
+  const addSupplier = useCallback(
+    (supplierData: Omit<Supplier, "id" | "tenantId" | "totalPurchased" | "amountOwed">) => {
+      void fetch("/api/suppliers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(supplierData),
+      }).then(async (res) => {
+        if (res.ok) await refreshStoreData();
+      });
+    },
+    [refreshStoreData]
+  );
+
+  const createPurchaseOrder = useCallback(
+    (poData: Omit<PurchaseOrder, "id" | "tenantId" | "createdAt" | "orderNumber">) => {
+      void fetch("/api/purchase-orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(poData),
+      }).then(async (res) => {
+        if (res.ok) await refreshStoreData();
+      });
+    },
+    [refreshStoreData]
+  );
+
+  const receivePurchaseOrder = useCallback(
+    async (orderId: string): Promise<boolean> => {
+      const res = await fetch("/api/purchase-orders", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: orderId, action: "receive" }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        notifyCenter("Manunuzi", data.error || "Imeshindikana kupokea mzigo.", "ERROR");
+        return false;
+      }
+      await refreshStoreData();
+      notifyCenter(
+        language === "sw" ? "Mzigo Umepokelewa!" : "Stock Received!",
+        language === "sw"
+          ? "Bidhaa zimeongezwa kwenye stoo na akaunti ya msambazaji kusasishwa."
+          : "Stock quantities updated cleanly.",
+        "SUCCESS"
+      );
+      return true;
+    },
+    [language, notifyCenter, refreshStoreData]
+  );
+
+  const payPurchaseOrder = useCallback(
+    async (orderId: string, amount: number): Promise<boolean> => {
+      const res = await fetch("/api/purchase-orders", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: orderId, action: "pay", amount }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        notifyCenter("Malipo ya Msambazaji", data.error || "Imeshindikana kulipa oda.", "ERROR");
+        return false;
+      }
+      await refreshStoreData();
+      notifyCenter(
+        language === "sw" ? "Malipo Yamefanikiwa" : "Supplier Paid",
+        language === "sw"
+          ? "Malipo ya msambazaji yamerekodiwa kikamilifu."
+          : "Supplier balance updated.",
+        "SUCCESS"
+      );
+      return true;
+    },
+    [language, notifyCenter, refreshStoreData]
+  );
+
+  const createOnlineOrder = useCallback(
+    (orderData: Omit<OnlineOrder, "id" | "tenantId" | "createdAt" | "orderNumber">) => {
+      const tempOrder: OnlineOrder = {
+        ...orderData,
+        id: `ord-${Date.now()}`,
+        tenantId: business?.id || "",
+        orderNumber: `ORD-${Math.floor(100000 + Math.random() * 900000)}`,
+        createdAt: buildEatIsoTimestamp(activeDayLabel),
+      };
+
+      void fetch("/api/deliveries", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(orderData),
+      }).then(async (res) => {
+        if (!res.ok) {
+          const data = (await res.json().catch(() => ({}))) as { error?: string };
+          notifyCenter("Delivery", data.error || "Imeshindikana kuhifadhi oda.", "ERROR");
+          return;
+        }
+        await refreshStoreData();
+      });
+
+      return tempOrder;
+    },
+    [activeDayLabel, business?.id, notifyCenter, refreshStoreData]
+  );
+
+  const updateOrderStatus = useCallback(
+    (orderId: string, status: OnlineOrder["status"]) => {
+      void fetch("/api/deliveries", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: orderId, kind: "online_order", status }),
+      }).then(async (res) => {
+        if (res.ok) await refreshStoreData();
+      });
+    },
+    [refreshStoreData]
+  );
+
+  const updateDeliveryDetails = useCallback(
+    (orderId: string, updates: Partial<OnlineOrder>) => {
+      void fetch("/api/deliveries", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: orderId, kind: "online_order", ...updates }),
+      }).then(async (res) => {
+        if (res.ok) await refreshStoreData();
+      });
+    },
+    [refreshStoreData]
+  );
+
+  const updateDeliveryStatus = useCallback(
+    (deliveryId: string, status: DeliveryItem["status"]) => {
+      void fetch("/api/deliveries", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: deliveryId, kind: "delivery", status }),
+      }).then(async (res) => {
+        if (res.ok) await refreshStoreData();
+      });
+    },
+    [refreshStoreData]
+  );
+
+  const updateCashRegister = useCallback(
+    (data: Partial<CashRegister>) => {
+      setCashRegister((prev) => ({ ...prev, ...data }));
+      void enqueueOrSend(
+        "/api/cash-register",
+        "PATCH",
+        {
+          ...data,
+          branchId: currentBranch?.id,
+          businessDate: activeDayLabel,
+        },
+        true
+      ).then((res) => {
+        if (res?.ok) void refreshStoreData();
+      });
+    },
+    [activeDayLabel, currentBranch?.id, enqueueOrSend, refreshStoreData]
+  );
+
+  const buildDailyReportPayload = useCallback(
+    (notes?: string, actualCashCounted?: number): Omit<DailyShiftReport, "id" | "tenantId"> => {
+      const todaySales = sales.filter((s) => {
+        const sDay = s.createdAt.split("T")[0]?.split(" ")[0] || "";
+        return sDay === activeDayLabel && s.status === "COMPLETED";
+      });
+      const todayExps = expenses.filter((e) => e.date === activeDayLabel);
+
+      const totalSales = todaySales.reduce((sum, s) => sum + s.total, 0);
+      const cashSalesTotal = todaySales
+        .filter((s) => s.paymentMethod === "CASH")
+        .reduce((sum, s) => sum + s.paidAmount, 0);
+      const mobileSales = todaySales
+        .filter((s) => ["MPESA", "AIRTEL_MONEY", "MIXX", "HALOPESA"].includes(s.paymentMethod))
+        .reduce((sum, s) => sum + s.paidAmount, 0);
+      const creditSales = todaySales.reduce((sum, s) => sum + (s.balance || 0), 0);
+      const totalExpenses = todayExps.reduce((sum, e) => sum + e.amount, 0);
+
+      const expectedCash =
+        cashRegister.openingBalance +
+        cashSalesTotal +
+        cashRegister.cashDeposits -
+        cashRegister.cashExpenses -
+        cashRegister.cashWithdrawals;
+      const counted = actualCashCounted !== undefined ? actualCashCounted : cashRegister.actualCash;
+
+      const itemAgg = new Map<string, { name: string; quantity: number; revenue: number }>();
+      let totalUnitsSold = 0;
+      for (const s of todaySales) {
+        for (const it of s.items) {
+          totalUnitsSold += it.quantity;
+          const prev = itemAgg.get(it.productId) || {
+            name: it.productName,
+            quantity: 0,
+            revenue: 0,
+          };
+          prev.quantity += it.quantity;
+          prev.revenue += it.total;
+          itemAgg.set(it.productId, prev);
+        }
+      }
+
+      return {
+        branchName: currentBranch?.name || business?.branches[0]?.name || "Main Branch",
+        submittedBy: user?.name || "Staff",
+        staffRole: user?.role || "CASHIER",
+        submittedAt: buildEatIsoTimestamp(activeDayLabel),
+        date: activeDayLabel,
+        totalSales,
+        cashSales: cashSalesTotal,
+        mobileSales,
+        creditSales,
+        totalExpenses,
+        expectedCash,
+        actualCashCounted: counted,
+        variance: counted - expectedCash,
+        totalUnitsSold,
+        soldItems: Array.from(itemAgg.values()),
+        dailyExpenses: todayExps.map((e) => ({
+          category: e.category,
+          description: e.description || e.title,
+          amount: e.amount,
+          paymentMethod: e.paymentMethod || "CASH",
+        })),
+        remainingStockSummary: {
+          totalProductsCount: products.length,
+          totalUnitsInStore: products.reduce((sum, p) => sum + p.stockQuantity, 0),
+          lowStockCount: products.filter((p) => p.stockQuantity <= p.minStock).length,
+          stockSnapshot: products.slice(0, 50).map((p) => ({
+            id: p.id,
+            name: p.name,
+            remainingQty: p.stockQuantity,
+            minStock: p.minStock,
+            unit: p.unit,
+          })),
+        },
+        notes,
+        status: "PENDING_REVIEW",
+      };
+    },
+    [activeDayLabel, business?.branches, cashRegister, currentBranch?.name, expenses, products, sales, user?.name, user?.role]
+  );
+
+  const submitDailyReport = useCallback(
+    (notes?: string, actualCashCounted?: number) => {
+      const payload = buildDailyReportPayload(notes, actualCashCounted);
+      const localReport: DailyShiftReport = {
+        ...payload,
+        id: `rep-${Date.now()}`,
+        tenantId: business?.id || "",
+      };
+      void fetch("/api/daily-reports", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }).then(async (res) => {
+        if (res.ok) await refreshStoreData();
+      });
+      return localReport;
+    },
+    [buildDailyReportPayload, business?.id, refreshStoreData]
+  );
+
+  const closeDayAndSendToBoss = useCallback(
+    (notes?: string) => {
+      const report = submitDailyReport(notes);
+      setIsDayClosed(true);
+      updateCashRegister({ isOpen: false });
+      return report;
+    },
+    [submitDailyReport, updateCashRegister]
+  );
+
+  // Clean non-destructive day rollover (NEVER overwrites historical sale/expense timestamps!)
+  const startNewDay = useCallback(() => {
+    const todayEat = getEatDateStr(0);
+    setActiveDayLabel(todayEat);
+    setIsDayClosed(false);
+    const freshDrawer: CashRegister = {
+      openingBalance: cashRegister.actualCash > 0 ? cashRegister.actualCash : 0,
+      cashSales: 0,
+      cashExpenses: 0,
+      cashDeposits: 0,
+      cashWithdrawals: 0,
+      actualCash: 0,
+      isOpen: true,
+      openedAt: `${todayEat} 08:00`,
     };
-    setSuppliers((prev) => [newSup, ...prev]);
-    notifyCenter("Msambazaji Ameongezwa", `${newSup.name} ameongezwa kikamilifu.`, "SUCCESS");
-  };
+    setCashRegister(freshDrawer);
+    void fetch("/api/cash-register", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...freshDrawer,
+        branchId: currentBranch?.id,
+        businessDate: todayEat,
+      }),
+    }).then(() => void refreshStoreData());
+  }, [cashRegister.actualCash, currentBranch?.id, refreshStoreData]);
 
-  const createPurchaseOrder = (poData: Omit<PurchaseOrder, "id" | "tenantId" | "createdAt" | "orderNumber">) => {
-    const tenantId = business?.id || "tenant-default";
-    const newPO: PurchaseOrder = {
-      ...poData,
-      id: "po-" + Date.now(),
-      tenantId,
-      orderNumber: "PO-" + new Date().getFullYear() + "-" + (101 + purchaseOrders.length),
-      createdAt: activeDayLabel,
-    };
-    setPurchaseOrders((prev) => [newPO, ...prev]);
-    notifyCenter("Oda ya Manunuzi Imeundwa", `${newPO.orderNumber} imehifadhiwa kikamilifu.`, "SUCCESS");
-  };
+  const approveDailyReport = useCallback(
+    (reportId: string) => {
+      void fetch("/api/daily-reports", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reportId }),
+      }).then(async (res) => {
+        if (res.ok) await refreshStoreData();
+      });
+    },
+    [refreshStoreData]
+  );
 
-  const createOnlineOrder = (orderData: Omit<OnlineOrder, "id" | "tenantId" | "createdAt" | "orderNumber">) => {
-    const tenantId = business?.id || "tenant-default";
-    const orderNum = "DEL-" + (1001 + onlineOrders.length);
-    const newOrder: OnlineOrder = {
-      ...orderData,
-      id: "ord-" + Date.now(),
-      tenantId,
-      orderNumber: orderNum,
-      createdAt: new Date().toISOString(),
-    };
-    setOnlineOrders((prev) => [newOrder, ...prev]);
-    notifyCenter("Delivery Imerekodiwa", `Mzigo ${orderNum} wa ${orderData.customerName} umeingizwa.`, "SUCCESS");
-    return newOrder;
-  };
+  const markNotificationRead = useCallback((id: string) => {
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+    void fetch("/api/notifications", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id }),
+    });
+  }, []);
 
-  const updateOrderStatus = (orderId: string, status: OnlineOrder["status"]) => {
-    setOnlineOrders((prev) =>
-      prev.map((o) => (o.id === orderId ? { ...o, status } : o))
-    );
-    notifyCenter("Hali ya Delivery Imesasishwa", `Hali ya mzigo sasa ni: ${status}.`, "INFO");
-  };
-
-  const updateDeliveryDetails = (orderId: string, updates: Partial<OnlineOrder>) => {
-    setOnlineOrders((prev) =>
-      prev.map((o) => (o.id === orderId ? { ...o, ...updates } : o))
-    );
-  };
-
-  const updateDeliveryStatus = (deliveryId: string, status: DeliveryItem["status"]) => {
-    setDeliveries((prev) =>
-      prev.map((d) => (d.id === deliveryId ? { ...d, status } : d))
-    );
-  };
-
-  const updateCashRegister = (data: Partial<CashRegister>) => {
-    setCashRegister((prev) => ({ ...prev, ...data }));
-  };
-
-  const markNotificationRead = (id: string) => {
-    setNotifications((prev) =>
-      prev.map((n) => (n.id === id ? { ...n, read: true } : n))
-    );
-  };
-
-  const markAllNotificationsRead = () => {
+  const markAllNotificationsRead = useCallback(() => {
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-  };
+    void fetch("/api/notifications", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ markAll: true }),
+    });
+  }, []);
 
+  const renewSubscription = useCallback(() => {
+    void refreshStoreData();
+  }, [refreshStoreData]);
+
+  const updateUserProfile = useCallback(
+    (updates: Partial<User> & { newPassword?: string; newPin?: string }) => {
+      void fetch("/api/employees", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: user?.id,
+          name: updates.name,
+          phone: updates.phone,
+          avatar: updates.avatar,
+          password: updates.newPassword,
+          pin: updates.newPin,
+        }),
+      }).then(async (res) => {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) {
+          notifyCenter("Wasifu", data.error || "Imeshindikana kusasisha wasifu.", "ERROR");
+          return;
+        }
+        await refreshStoreData();
+        notifyCenter(
+          language === "sw" ? "Wasifu Umesasishwa" : "Profile Updated",
+          language === "sw" ? "Mabadiliko yamehifadhiwa salama." : "Changes saved.",
+          "SUCCESS"
+        );
+      });
+    },
+    [language, notifyCenter, refreshStoreData, user?.id]
+  );
+
+  // Admin methods (enforced on server with SUPER_ADMIN session)
+  const adminUpdateEmployee = useCallback(
+    (empId: string, updates: Partial<EmployeeAccount>) => {
+      void fetch("/api/employees", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: empId, ...updates }),
+      }).then(async () => {
+        await refreshStoreData();
+        if (user?.role === "SUPER_ADMIN") await loadAdminOverview();
+      });
+    },
+    [loadAdminOverview, refreshStoreData, user?.role]
+  );
+
+  const adminResetCredentials = useCallback(
+    async (
+      empId: string,
+      newPassword?: string,
+      newPin?: string
+    ): Promise<{ success: boolean; message: string }> => {
+      const res = await fetch("/api/admin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "reset_credentials",
+          userId: empId,
+          password: newPassword,
+          pin: newPin,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
+      if (!res.ok || !data.success) {
+        return { success: false, message: data.error || "Imeshindikana." };
+      }
+      await loadAdminOverview();
+      return {
+        success: true,
+        message: "Nywila/PIN imesasishwa na kusimbwa kwa usalama (scrypt).",
+      };
+    },
+    [loadAdminOverview]
+  );
+
+  const adminExtendSubscription = useCallback(
+    (tenantId: string, daysToAdd: number, newStatus?: "ACTIVE" | "EXPIRED" | "SUSPENDED") => {
+      const payload = newStatus
+        ? { action: "toggle_status", tenantId, status: newStatus }
+        : { action: "extend_subscription", tenantId, months: Math.max(1, Math.round(daysToAdd / 30)) };
+      void fetch("/api/admin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }).then(() => void loadAdminOverview());
+    },
+    [loadAdminOverview]
+  );
+
+  const adminApproveManualPayment = useCallback(
+    async (paymentId: string, approve: boolean): Promise<boolean> => {
+      const res = await fetch("/api/admin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "approve_manual_payment", paymentId, approve }),
+      });
+      if (res.ok) {
+        await loadAdminOverview();
+        return true;
+      }
+      return false;
+    },
+    [loadAdminOverview]
+  );
+
+  const adminUpdateTicket = useCallback(
+    (ticketId: string, updates: Partial<SupportTicket>) => {
+      void fetch("/api/admin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "update_ticket",
+          ticketId,
+          status: updates.status || "RESOLVED",
+          resolutionNotes: updates.resolutionNotes,
+        }),
+      }).then(() => {
+        if (user?.role === "SUPER_ADMIN") {
+          void loadAdminOverview();
+        } else {
+          void refreshStoreData();
+        }
+      });
+    },
+    [loadAdminOverview, refreshStoreData, user?.role]
+  );
+
+  const adminCreateTicket = useCallback(
+    async (ticket: Omit<SupportTicket, "id" | "ticketNumber" | "createdAt">) => {
+      const res = await fetch("/api/support", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(ticket),
+      });
+      if (res.ok) {
+        await refreshStoreData();
+        notifyCenter(
+          language === "sw" ? "Tiketi Imetumwa" : "Support Ticket Submitted",
+          language === "sw"
+            ? "Ombi lako limehifadhiwa. Timu ya msaada itakuhudumia hivi punde."
+            : "Your support request has been recorded.",
+          "SUCCESS"
+        );
+      } else {
+        notifyCenter("Msaada", "Imeshindikana kutuma tiketi.", "ERROR");
+      }
+    },
+    [language, notifyCenter, refreshStoreData]
+  );
+
+  const adminImpersonateStore = useCallback(
+    (tenantId: string) => {
+      void fetch("/api/admin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "impersonate", tenantId }),
+      }).then(async (res) => {
+        if (res.ok) {
+          setActiveModule("dashboard");
+          await refreshStoreData();
+        }
+      });
+    },
+    [refreshStoreData]
+  );
+
+  const adminExitImpersonation = useCallback(() => {
+    void fetch("/api/admin", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "impersonate", tenantId: null }),
+    }).then(async (res) => {
+      if (res.ok) {
+        setActiveModule("admin_dashboard");
+        await refreshStoreData();
+      }
+    });
+  }, [refreshStoreData]);
+
+  const effectiveEmployees =
+    user?.role === "SUPER_ADMIN" && !impersonatingTenantId ? globalUsers : employees;
+
+  const t = language === "sw" ? sw : en;
   const unreadNotificationCount = notifications.filter((n) => !n.read).length;
-
-  const renewSubscription = (details?: {
-    planName?: "STARTER" | "PROFESSIONAL" | "BUSINESS" | "ENTERPRISE" | "CUSTOM";
-    durationMonths?: number;
-    amount?: number;
-    paymentMethod?: string;
-    invoiceNumber?: string;
-  }) => {
-    if (!business) return;
-    const months = details?.durationMonths && details.durationMonths > 0 ? details.durationMonths : 1;
-    const daysToAdd = months * 30;
-
-    const currentExpiryTime = business.subscriptionExpiry
-      ? new Date(business.subscriptionExpiry).getTime()
-      : Date.now();
-    const baseTime = !isNaN(currentExpiryTime) && currentExpiryTime > Date.now()
-      ? currentExpiryTime
-      : Date.now();
-    const nextDate = new Date(baseTime + daysToAdd * 24 * 60 * 60 * 1000).toISOString().split("T")[0];
-    const newPlan = details?.planName || business.subscriptionPlan || "PROFESSIONAL";
-
-    const updatedBiz: Business = {
-      ...business,
-      subscriptionPlan: newPlan,
-      subscriptionStatus: "ACTIVE",
-      subscriptionExpiry: nextDate,
-    };
-    setBusiness(updatedBiz);
-    setAvailableBusinesses((prev) =>
-      prev.map((b) => (b.id === updatedBiz.id ? updatedBiz : b))
-    );
-
-    const invoice = details?.invoiceNumber || `INV-${Date.now().toString().slice(-6)}`;
-    const method = details?.paymentMethod || "PESAPAL";
-    const amountStr = details?.amount ? `TZS ${details.amount.toLocaleString()}` : "Standard";
-
-    appendAuditLog(
-      "SUBSCRIPTION_RENEWED",
-      `Renewed ${newPlan} plan for ${months} mo (${invoice}, ${amountStr}, ${method}) until ${nextDate}`
-    );
-
-    notifyCenter(
-      language === "sw" ? "Kifurushi Kimehuishwa" : "Subscription Activated",
-      language === "sw"
-        ? `Leseni ya ${newPlan} imehuishwa hadi tarehe ${nextDate}. Nambari ya ankara: ${invoice}.`
-        : `License (${newPlan}) renewed until ${nextDate}. Invoice reference: ${invoice}.`,
-      "SUCCESS"
-    );
-  };
-
-  const t = language === "en" ? en : sw;
 
   return (
     <AppContext.Provider
       value={{
         language,
-        setLanguage: changeLanguage,
+        setLanguage,
         t,
         user,
         business,
@@ -1587,16 +1621,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         warehouses,
         cashRegister,
         stockMovements,
-        employees,
-        supportTickets,
-        impersonatingTenantId,
-        adminUpdateEmployee,
-        adminResetCredentials,
-        adminExtendSubscription,
-        adminUpdateTicket,
-        adminCreateTicket,
-        adminImpersonateStore,
-        adminExitImpersonation,
+        employees: effectiveEmployees,
         dailyReports,
         notifications,
         unreadNotificationCount,
@@ -1605,6 +1630,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         auditLogs,
         isOffline,
         setIsOffline,
+        offlineQueueCount,
+        supportTickets,
+        adminPayments,
+        systemHealth,
+        impersonatingTenantId,
+        adminUpdateEmployee,
+        adminResetCredentials,
+        adminExtendSubscription,
+        adminUpdateTicket,
+        adminCreateTicket,
+        adminApproveManualPayment,
+        adminImpersonateStore,
+        adminExitImpersonation,
+        updateUserProfile,
         loginUser,
         logoutUser,
         registerBusiness,
@@ -1628,15 +1667,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         addCustomerDebt,
         addSupplier,
         createPurchaseOrder,
+        receivePurchaseOrder,
+        payPurchaseOrder,
         createOnlineOrder,
         updateOrderStatus,
         updateDeliveryDetails,
         updateDeliveryStatus,
         updateCashRegister,
         renewSubscription,
+        refreshStoreData,
         isAiModalOpen,
         setIsAiModalOpen,
         isHydrated,
+        isLoadingSession,
         viewState,
         setViewState,
         activeModule,
@@ -1644,12 +1687,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         centerPopup,
         notifyCenter,
         dismissCenterPopup,
-        updateUserProfile,
       }}
     >
       {children}
 
-      {/* GLOBAL TOAST NOTIFICATION (HIGH Z-INDEX, TOP-RIGHT, NON-BLOCKING) */}
       {centerPopup && (
         <div
           role="status"
@@ -1668,7 +1709,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 : "border-[#8ECE28] bg-[#F7FCED]"
             }`}
           >
-            {/* Status Icon */}
             <div
               className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
                 centerPopup.type === "ERROR"
@@ -1691,7 +1731,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               )}
             </div>
 
-            {/* Content */}
             <div className="flex-1 min-w-0 pr-1">
               <h4
                 className={`text-xs font-black tracking-tight ${
@@ -1711,7 +1750,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               </p>
             </div>
 
-            {/* Dismiss Button */}
             <button
               type="button"
               onClick={dismissCenterPopup}

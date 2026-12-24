@@ -13,13 +13,10 @@ import {
   Calendar,
   ChevronLeft,
   ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
 } from "lucide-react";
 
 const SWAHILI_DAYS_SHORT = ["Jumapili", "Jumatatu", "Jumanne", "Jumatano", "Alhamisi", "Ijumaa", "Jumamosi"];
 const ENGLISH_DAYS_SHORT = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const SWAHILI_MONTHS_SHORT = ["Jan", "Feb", "Mac", "Apr", "Mei", "Jun", "Jul", "Ago", "Sep", "Okt", "Nov", "Des"];
 const SWAHILI_MONTHS_FULL = [
   "Januari",
   "Februari",
@@ -112,17 +109,11 @@ export const SalesLedgerModule: React.FC = () => {
   const [customerName, setCustomerName] = useState("");
   const [justClosedReport, setJustClosedReport] = useState<boolean>(false);
 
-  const isOwner = !user || user.role === "OWNER" || user.role === "SUPER_ADMIN";
-
   // Helper to get total sales for any specific YYYY-MM-DD date
   const getSalesTotalForDate = (dateStr: string) => {
     return sales
       .filter((s) => s.status !== "REFUNDED" && (s.createdAt || "").split("T")[0] === dateStr)
       .reduce((acc, s) => acc + s.total, 0);
-  };
-
-  const getSalesCountForDate = (dateStr: string) => {
-    return sales.filter((s) => s.status !== "REFUNDED" && (s.createdAt || "").split("T")[0] === dateStr).length;
   };
 
   // Shift selected date by N days and keep strip window containing the selected date
@@ -140,15 +131,6 @@ export const SalesLedgerModule: React.FC = () => {
     }
   };
 
-  // Shift the 7-day calendar strip window left/right (e.g., -7 or +7 days)
-  const handleShiftCalendarStrip = (deltaDays: number) => {
-    const newStripEnd = addDaysToDateStr(stripEndDate, deltaDays);
-    setStripEndDate(newStripEnd);
-    const newSelected = addDaysToDateStr(selectedDate, deltaDays);
-    setSelectedDate(newSelected);
-    setViewMonthDate(newSelected);
-  };
-
   const handleSelectCalendarDate = (dateStr: string) => {
     setSelectedDate(dateStr);
     setViewMonthDate(dateStr);
@@ -159,24 +141,6 @@ export const SalesLedgerModule: React.FC = () => {
       setStripEndDate(dateStr);
     }
   };
-
-  // Build the 7 days for the horizontal shifting calendar strip (oldest on left -> newest on right)
-  const calendarStripDays = Array.from({ length: 7 }, (_, idx) => {
-    const offset = 6 - idx;
-    const dStr = addDaysToDateStr(stripEndDate, -offset);
-    const dObj = parseDateParts(dStr);
-    return {
-      dateStr: dStr,
-      dayName: SWAHILI_DAYS_SHORT[dObj.getDay()],
-      dayNumber: dObj.getDate(),
-      monthShort: SWAHILI_MONTHS_SHORT[dObj.getMonth()],
-      isToday: dStr === todayStr,
-      isYesterday: dStr === yesterdayStr,
-      isSelected: dStr === selectedDate,
-      totalSales: getSalesTotalForDate(dStr),
-      salesCount: getSalesCountForDate(dStr),
-    };
-  });
 
   // Build Full Month Calendar Grid for viewMonthDate
   const monthDateObj = parseDateParts(viewMonthDate);
@@ -276,24 +240,25 @@ export const SalesLedgerModule: React.FC = () => {
     const cleanName = prodName.trim();
     if (!cleanName || parsedQty <= 0 || parsedUnitPrice <= 0) return;
 
-    let targetProdId = matchedProduct?.id || `prod-auto-${Date.now()}`;
+    let targetProdId = matchedProduct?.id || "quick-item";
     let targetProdName = matchedProduct?.name || cleanName;
 
     if (!matchedProduct) {
+      const uniqueSuffix = cleanName.replace(/[^a-zA-Z0-9]/g, "").slice(0, 6).toUpperCase() || "ITEM";
       const created = addProduct({
         name: cleanName,
-        sku: `AUTO-${Date.now().toString().slice(-4)}`,
+        sku: `AUTO-${uniqueSuffix}-${parsedQty}`,
         barcode: "",
         category: "Bidhaa za Dukani",
         brand: "General",
-        buyingPrice: Math.round(parsedUnitPrice * 0.7),
+        buyingPrice: 0,
         sellingPrice: parsedUnitPrice,
         wholesalePrice: parsedUnitPrice,
         stockQuantity: Math.max(20, parsedQty),
         minStock: 5,
         maxStock: 500,
         unit: "Pcs",
-        branchId: currentBranch?.id || "br-01",
+        branchId: currentBranch?.id || "",
       });
       if (created) {
         targetProdId = created.id;
@@ -303,7 +268,7 @@ export const SalesLedgerModule: React.FC = () => {
 
     const total = parsedQty * parsedUnitPrice;
     processSale({
-      branchId: currentBranch?.id || "br-01",
+      branchId: currentBranch?.id || "",
       items: [
         {
           productId: targetProdId,

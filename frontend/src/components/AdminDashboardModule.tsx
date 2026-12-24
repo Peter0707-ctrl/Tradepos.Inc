@@ -8,18 +8,10 @@ import {
   LifeBuoy,
   Activity,
   ArrowUpRight,
-  ShieldCheck,
   Server,
   KeyRound,
-  CheckCircle2,
-  AlertTriangle,
-  Clock,
-  ExternalLink,
   ChevronRight,
-  RefreshCw,
-  Phone,
   MapPin,
-  Plus
 } from "lucide-react";
 
 interface AdminDashboardModuleProps {
@@ -32,9 +24,10 @@ export const AdminDashboardModule: React.FC<AdminDashboardModuleProps> = ({ onNa
     business,
     employees,
     supportTickets,
-    auditLogs,
+    adminPayments,
+    systemHealth,
     adminExtendSubscription,
-    adminImpersonateStore,
+    adminApproveManualPayment,
     language,
   } = useApp();
 
@@ -121,14 +114,20 @@ export const AdminDashboardModule: React.FC<AdminDashboardModuleProps> = ({ onNa
   };
 
   const fullGreeting = getGreeting();
-  const [typedText, setTypedText] = useState("");
+  const [typedState, setTypedState] = useState<{ text: string; target: string }>({
+    text: "",
+    target: fullGreeting,
+  });
+  const typedText = typedState.target === fullGreeting ? typedState.text : "";
 
   useEffect(() => {
     let index = 0;
-    setTypedText("");
     const interval = setInterval(() => {
       index++;
-      setTypedText(fullGreeting.slice(0, index));
+      setTypedState({
+        text: fullGreeting.slice(0, index),
+        target: fullGreeting,
+      });
       if (index >= fullGreeting.length) {
         clearInterval(interval);
       }
@@ -401,19 +400,63 @@ export const AdminDashboardModule: React.FC<AdminDashboardModuleProps> = ({ onNa
               </h3>
             </div>
             <p className="text-xs text-white/80 leading-relaxed mb-3">
-              Huduma zote za TradePOS Cloud (Hifadhidata, POS Offline Sync, na API za Malipo) zinafanya kazi kwa 100%.
+              Hali ya moja kwa moja ya seva ya hifadhidata na miamala ya jukwaa.
             </p>
             <div className="grid grid-cols-2 gap-2 text-center pt-2 border-t border-white/10">
               <div className="p-2 rounded-xl bg-white/10">
-                <span className="text-[10px] text-white/70 block">Uptime</span>
-                <span className="text-xs font-black text-[#E1FFAC]">99.98%</span>
+                <span className="text-[10px] text-white/70 block">Database</span>
+                <span className="text-xs font-black text-[#E1FFAC]">
+                  {systemHealth?.databaseConnected ? "Connected" : "Checking"}
+                </span>
               </div>
               <div className="p-2 rounded-xl bg-white/10">
-                <span className="text-[10px] text-white/70 block">API Response</span>
-                <span className="text-xs font-black text-[#E1FFAC]">28ms</span>
+                <span className="text-[10px] text-white/70 block">DB Latency</span>
+                <span className="text-xs font-black text-[#E1FFAC]">
+                  {systemHealth ? `${systemHealth.dbLatencyMs}ms` : "—"}
+                </span>
               </div>
             </div>
           </div>
+
+          {adminPayments.some((p) => p.status === "PENDING_VERIFICATION") && (
+            <div className="bg-amber-50 rounded-2xl p-4 border border-amber-300 space-y-2.5">
+              <h4 className="text-xs font-black text-amber-950 uppercase">
+                Uhakiki wa Malipo ya Lipa Namba
+              </h4>
+              {adminPayments
+                .filter((p) => p.status === "PENDING_VERIFICATION")
+                .slice(0, 5)
+                .map((p) => (
+                  <div
+                    key={p.id}
+                    className="p-2.5 rounded-xl bg-white border border-amber-200 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div>
+                      <div className="font-black text-slate-900">
+                        {p.manualReference || p.merchantReference}
+                      </div>
+                      <div className="text-[11px] text-slate-600">
+                        {p.planId} ({p.months}m) • TZS {p.amount.toLocaleString()}
+                      </div>
+                    </div>
+                    <div className="flex gap-1.5">
+                      <button
+                        onClick={() => void adminApproveManualPayment(p.id, true)}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-700 text-white font-black text-[10px] cursor-pointer"
+                      >
+                        Idhinisha
+                      </button>
+                      <button
+                        onClick={() => void adminApproveManualPayment(p.id, false)}
+                        className="px-2 py-1 rounded-lg bg-rose-100 text-rose-800 font-bold text-[10px] cursor-pointer"
+                      >
+                        Kataa
+                      </button>
+                    </div>
+                  </div>
+                ))}
+            </div>
+          )}
         </div>
       </div>
 

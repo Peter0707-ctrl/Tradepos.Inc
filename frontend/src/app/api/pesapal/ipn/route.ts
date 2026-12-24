@@ -1,31 +1,86 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { getClientIp } from "@/lib/auth";
+import { isDatabaseConfigured, withSystemDb } from "@/lib/db";
+import {
+  activateVerifiedSubscription,
+  getPaymentGatewayConfig,
+  queryGatewayTransactionStatus,
+} from "@/lib/pesapal";
 
-export const dynamic = "force-dynamic";
+async function processIpnNotification(
+  req: NextRequest,
+  orderTrackingId: string,
+  orderMerchantReference: string
+) {
+  if (!orderTrackingId || !isDatabaseConfigured()) {
+    return NextResponse.json({ status: 200, message: "Ignored" });
+  }
 
-export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
-  const orderTrackingId = String(searchParams.get("OrderTrackingId") || "").slice(0, 100);
-  const orderMerchantReference = String(searchParams.get("OrderMerchantReference") || "").slice(0, 100);
-  const orderNotificationType = String(searchParams.get("OrderNotificationType") || "").slice(0, 50);
+  const gatewayCfg = getPaymentGatewayConfig();
+  if (!gatewayCfg) {
+    return NextResponse.json({ status: 200, message: "Not configured" });
+  }
 
-  // Pesapal IPN expects a 200 response with confirmation JSON
+  // Always verify status directly with upstream gateway — never trust incoming payload alone
+  const gwStatus = await queryGatewayTransactionStatus(gatewayCfg, orderTrackingId);
+
+  await withSystemDb(async (client) => {
+    const payQ = await client.query<{ id: string; amount: number; status: string }>(
+      `SELECT id, amount, status FROM subscription_payments
+       WHERE order_tracking_id = $1 OR merchant_reference = $2
+       LIMIT 1 FOR UPDATE`,
+      [orderTrackingId, orderMerchantReference]
+    );
+
+    const row = payQ.rows[0];
+    if (!row) return;
+
+    if (gwStatus.statusCode === 1 && gwStatus.amount >= Number(row.amount)) {
+      await activateVerifiedSubscription(client, {
+        paymentId: row.id,
+        confirmationCode: gwStatus.confirmationCode || orderTrackingId,
+        gatewayStatusCode: gwStatus.statusCode,
+        paymentMethodLabel: "Approved Payment Channel",
+        ipAddress: getClientIp(req),
+      });
+    } else if (gwStatus.statusCode === 2 || gwStatus.statusCode === 3) {
+      await client.query(
+        `UPDATE subscription_payments
+         SET status = 'FAILED', gateway_status_code = $1
+         WHERE id = $2 AND status <> 'COMPLETED'`,
+        [gwStatus.statusCode, row.id]
+      );
+    }
+  });
+
   return NextResponse.json({
-    orderNotificationType,
+    orderNotificationType: "IPNCHANGE",
     orderTrackingId,
     orderMerchantReference,
     status: 200,
   });
 }
 
-export async function POST(request: Request) {
+export async function GET(req: NextRequest) {
   try {
-    const body = await request.json().catch(() => ({}));
-    return NextResponse.json({
-      received: true,
-      timestamp: new Date().toISOString(),
-      status: 200,
-    });
-  } catch (err: any) {
-    return NextResponse.json({ status: 200 });
+    const trackingId = req.nextUrl.searchParams.get("OrderTrackingId")?.trim() || "";
+    const merchantRef = req.nextUrl.searchParams.get("OrderMerchantReference")?.trim() || "";
+    return await processIpnNotification(req, trackingId, merchantRef);
+  } catch {
+    return NextResponse.json({ status: 500 }, { status: 500 });
+  }
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = (await req.json().catch(() => ({}))) as {
+      OrderTrackingId?: string;
+      OrderMerchantReference?: string;
+    };
+    const trackingId = String(body.OrderTrackingId || "").trim();
+    const merchantRef = String(body.OrderMerchantReference || "").trim();
+    return await processIpnNotification(req, trackingId, merchantRef);
+  } catch {
+    return NextResponse.json({ status: 500 }, { status: 500 });
   }
 }

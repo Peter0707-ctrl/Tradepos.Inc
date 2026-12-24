@@ -2,18 +2,13 @@
 
 import React, { useState } from "react";
 import { useApp } from "@/context/AppContext";
-import {
-  UserCheck,
-  Plus,
-  CheckCircle2,
-  ArrowRight,
-  Shield,
-  Key
-} from "lucide-react";
+import { UserCheck, Plus, ArrowRight, Key } from "lucide-react";
 
 interface EmployeesRolesModuleProps {
   onNavigate?: (mod: string) => void;
 }
+
+type StaffRoleOption = "CASHIER" | "STOREKEEPER" | "ACCOUNTANT" | "MANAGER";
 
 export const EmployeesRolesModule: React.FC<EmployeesRolesModuleProps> = ({ onNavigate }) => {
   const { currentBranch, business, employees, addEmployee, switchEmployeeAccount, user, language } = useApp();
@@ -22,19 +17,25 @@ export const EmployeesRolesModule: React.FC<EmployeesRolesModuleProps> = ({ onNa
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
-  const [pin, setPin] = useState("1111");
-  const [role, setRole] = useState<"CASHIER" | "STOREKEEPER" | "ACCOUNTANT" | "MANAGER">("CASHIER");
-  const [branch, setBranch] = useState(currentBranch?.name || business?.branches[0]?.name || "Tawi Kuu (HQ)");
+  const [password, setPassword] = useState("");
+  const [pin, setPin] = useState("");
+  const [role, setRole] = useState<StaffRoleOption>("CASHIER");
+  const [branch, setBranch] = useState(currentBranch?.name || business?.branches[0]?.name || "Main Branch");
+
+  const [switchTarget, setSwitchTarget] = useState<{ id: string; role: string; name: string } | null>(null);
+  const [switchPin, setSwitchPin] = useState("");
+  const [switchBusy, setSwitchBusy] = useState(false);
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || !email) return;
+    if (!name || !email || !password) return;
 
     addEmployee({
       name,
       email,
       phone,
-      pin,
+      password,
+      pin: pin.trim() || undefined,
       role,
       branch,
     });
@@ -43,7 +44,24 @@ export const EmployeesRolesModule: React.FC<EmployeesRolesModuleProps> = ({ onNa
     setName("");
     setEmail("");
     setPhone("");
-    setPin("1111");
+    setPassword("");
+    setPin("");
+  };
+
+  const handleVerifySwitch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!switchTarget || !switchPin) return;
+    setSwitchBusy(true);
+    const ok = await switchEmployeeAccount(switchTarget.id, switchPin);
+    setSwitchBusy(false);
+    if (ok) {
+      const targetRole = switchTarget.role;
+      setSwitchTarget(null);
+      setSwitchPin("");
+      if (onNavigate) {
+        onNavigate(targetRole === "OWNER" ? "dashboard" : "sales");
+      }
+    }
   };
 
   const getRolePermissionsLabel = (r: string) => {
@@ -52,14 +70,18 @@ export const EmployeesRolesModule: React.FC<EmployeesRolesModuleProps> = ({ onNa
         ? "Mamlaka Yote (Dashibodi, Faida & Ripoti Zote)"
         : "Full Access (Dashboard, Profit & All Reports)";
     }
+    if (r === "MANAGER" || r === "ACCOUNTANT") {
+      return language === "sw"
+        ? "Mauzo, Matumizi, Stoo, Droo & Ripoti"
+        : "Sales, Expenses, Store, Register & Reports";
+    }
     return language === "sw"
-      ? "Mauzo, Matumizi, Stoo, Delivery & Madeni pekee"
-      : "Sales, Expenses, Store, Delivery & Debts only";
+      ? "Mauzo, Matumizi, Stoo, Delivery & Madeni"
+      : "Sales, Expenses, Store, Delivery & Debts";
   };
 
   return (
     <div className="flex-1 flex flex-col h-full p-4 lg:p-6 overflow-y-auto gap-4">
-      {/* Top Banner */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg sm:text-xl font-black text-[#162709] tracking-tight">
           {language === "sw" ? "Wafanyakazi & Ruhusa" : "Employees & Roles"}
@@ -74,7 +96,6 @@ export const EmployeesRolesModule: React.FC<EmployeesRolesModuleProps> = ({ onNa
         </button>
       </div>
 
-      {/* Staff Table */}
       <div className="flex-1 overflow-x-auto bg-white rounded-2xl border border-[#D8E6CC] shadow-xs">
         <table className="w-full text-left text-xs divide-y divide-[#EBF2E2]">
           <thead className="bg-[#F8FAF4] font-bold text-[#4D6340]">
@@ -120,12 +141,18 @@ export const EmployeesRolesModule: React.FC<EmployeesRolesModuleProps> = ({ onNa
                   <td className="py-3.5 px-4 font-mono text-[11px]">
                     <div>{emp.phone}</div>
                     <div className="text-[#627B55] flex items-center gap-1">
-                      <Key className="w-3 h-3" /> PIN: <strong>{emp.pin || "1234"}</strong>
+                      <Key className="w-3 h-3" /> PIN:{" "}
+                      <strong>
+                        {emp.pin === "CONFIGURED"
+                          ? "•••• (Imewekwa)"
+                          : language === "sw"
+                          ? "Haijawekwa"
+                          : "Not set"}
+                      </strong>
                     </div>
                   </td>
                   <td className="py-3.5 px-4">
-                    <span className="inline-flex items-center gap-1 font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+                    <span className="inline-flex items-center font-bold text-emerald-800 bg-emerald-50 px-2.5 py-0.5 rounded-lg border border-emerald-200">
                       <span>{emp.status}</span>
                     </span>
                   </td>
@@ -135,10 +162,8 @@ export const EmployeesRolesModule: React.FC<EmployeesRolesModuleProps> = ({ onNa
                     ) : (
                       <button
                         onClick={() => {
-                          switchEmployeeAccount(emp.id);
-                          if (onNavigate) {
-                            onNavigate(emp.role === "OWNER" ? "dashboard" : "sales");
-                          }
+                          setSwitchPin("");
+                          setSwitchTarget({ id: emp.id, role: emp.role, name: emp.name });
                         }}
                         className="px-3 py-1.5 rounded-xl bg-[#E1FFAC] hover:bg-[#d2f988] border border-[#9CE034] text-xs font-black text-[#172B08] inline-flex items-center gap-1.5 cursor-pointer transition"
                       >
@@ -146,7 +171,7 @@ export const EmployeesRolesModule: React.FC<EmployeesRolesModuleProps> = ({ onNa
                         <span>
                           {emp.role === "OWNER"
                             ? "Ingia Kama Mwenye Duka"
-                            : "Fungua Akaunti ya Muuzaji"}
+                            : "Badili Akaunti (PIN)"}
                         </span>
                         <ArrowRight className="w-3 h-3" />
                       </button>
@@ -158,6 +183,48 @@ export const EmployeesRolesModule: React.FC<EmployeesRolesModuleProps> = ({ onNa
           </tbody>
         </table>
       </div>
+
+      {/* SWITCH EMPLOYEE PIN MODAL */}
+      {switchTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4">
+          <div className="w-full max-w-sm bg-white rounded-3xl p-6 shadow-2xl border-2 border-[#BFE973]">
+            <h3 className="text-base font-black text-[#162709] mb-1">
+              {language === "sw" ? "Thibitisha PIN ya Mtumiaji" : "Confirm Staff PIN"}
+            </h3>
+            <p className="text-xs text-[#586E4C] mb-4">
+              {switchTarget.name} ({switchTarget.role})
+            </p>
+            <form onSubmit={handleVerifySwitch} className="space-y-3 text-xs">
+              <input
+                type="password"
+                maxLength={4}
+                required
+                autoFocus
+                value={switchPin}
+                onChange={(e) => setSwitchPin(e.target.value.replace(/\D/g, ""))}
+                placeholder="Weka PIN ya tarakimu 4"
+                className="w-full py-2.5 px-3 rounded-xl neu-input font-mono font-black tracking-widest text-center text-base"
+              />
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setSwitchTarget(null)}
+                  className="flex-1 py-2.5 rounded-xl bg-slate-100 text-slate-700 font-bold"
+                >
+                  Ghairi
+                </button>
+                <button
+                  type="submit"
+                  disabled={switchBusy || switchPin.length !== 4}
+                  className="flex-1 py-2.5 rounded-xl neu-btn font-black disabled:opacity-50"
+                >
+                  {switchBusy ? "Inakagua..." : "Thibitisha"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* ADD EMPLOYEE MODAL */}
       {isModalOpen && (
@@ -196,6 +263,19 @@ export const EmployeesRolesModule: React.FC<EmployeesRolesModuleProps> = ({ onNa
                 />
               </div>
 
+              <div>
+                <label className="block font-bold text-[#324925] mb-1">Nenosiri (Angalau herufi 8)</label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full py-2 px-3 rounded-xl neu-input"
+                />
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-bold text-[#324925] mb-1">Namba ya Simu</label>
@@ -209,13 +289,13 @@ export const EmployeesRolesModule: React.FC<EmployeesRolesModuleProps> = ({ onNa
                   />
                 </div>
                 <div>
-                  <label className="block font-bold text-[#324925] mb-1">PIN ya Siri (Tarakimu 4)</label>
+                  <label className="block font-bold text-[#324925] mb-1">PIN ya Haraka (Tarakimu 4)</label>
                   <input
-                    type="text"
+                    type="password"
                     maxLength={4}
                     value={pin}
-                    onChange={(e) => setPin(e.target.value)}
-                    placeholder="1111"
+                    onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
+                    placeholder="****"
                     className="w-full py-2 px-3 rounded-xl neu-input font-mono font-black"
                   />
                 </div>
@@ -226,7 +306,7 @@ export const EmployeesRolesModule: React.FC<EmployeesRolesModuleProps> = ({ onNa
                   <label className="block font-bold text-[#324925] mb-1">Kazi / Cheo Dukani</label>
                   <select
                     value={role}
-                    onChange={(e) => setRole(e.target.value as any)}
+                    onChange={(e) => setRole(e.target.value as StaffRoleOption)}
                     className="w-full py-2 px-3 rounded-xl neu-input text-xs"
                   >
                     <option value="CASHIER">Keshia / Mauzo (Cashier)</option>
@@ -253,7 +333,7 @@ export const EmployeesRolesModule: React.FC<EmployeesRolesModuleProps> = ({ onNa
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="flex-1 py-2.5 rounded-xl neu-btn-secondary font-bold"
+                  className="flex-1 py-2.5 rounded-xl bg-slate-100 text-slate-700 font-bold"
                 >
                   Ghairi
                 </button>
@@ -261,7 +341,7 @@ export const EmployeesRolesModule: React.FC<EmployeesRolesModuleProps> = ({ onNa
                   type="submit"
                   className="flex-1 py-2.5 rounded-xl neu-btn font-black"
                 >
-                  Sajili Mfanyakazi
+                  Hifadhi Mfanyakazi
                 </button>
               </div>
             </form>

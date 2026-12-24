@@ -3,14 +3,10 @@
 import React, { useState } from "react";
 import { useApp } from "@/context/AppContext";
 import {
-  Building2,
   Search,
   MapPin,
   Phone,
   Eye,
-  CheckCircle,
-  Clock,
-  AlertCircle
 } from "lucide-react";
 
 export const AdminTenantsModule: React.FC = () => {
@@ -177,7 +173,7 @@ export const AdminTenantsModule: React.FC = () => {
           ].map((f) => (
             <button
               key={f.id}
-              onClick={() => setTenantFilter(f.id as any)}
+              onClick={() => setTenantFilter(f.id as "ALL" | "ACTIVE" | "EXPIRED" | "SUSPENDED")}
               className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
                 tenantFilter === f.id
                   ? "bg-[#1b2f09] text-[#E1FFAC] shadow"

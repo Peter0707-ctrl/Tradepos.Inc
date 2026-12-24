@@ -4,35 +4,23 @@ import React, { useState } from "react";
 import { useApp } from "@/context/AppContext";
 import { EmployeeAccount, SupportTicket } from "@/types";
 import {
-  ShieldAlert,
   Building2,
   Users,
-  CreditCard,
   Search,
   Activity,
   CheckCircle,
   XCircle,
   KeyRound,
-  Wrench,
-  LifeBuoy,
-  AlertCircle,
-  Clock,
   Plus,
+  LifeBuoy,
   RefreshCw,
   Eye,
   Copy,
   Check,
-  Filter,
-  ExternalLink,
-  ShieldCheck,
-  UserCheck,
   Lock,
   Unlock,
   Phone,
-  Mail,
   MapPin,
-  Calendar,
-  MessageSquare
 } from "lucide-react";
 
 interface SuperAdminPanelProps {
@@ -53,17 +41,20 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ initialTab = "
     adminImpersonateStore,
     auditLogs,
     notifyCenter,
-    language,
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<"tenants" | "users" | "support" | "audit">(initialTab);
-  const [search, setSearch] = useState("");
+  const [tabState, setTabState] = useState<{
+    tab: "tenants" | "users" | "support" | "audit";
+    fromProp: "tenants" | "users" | "support" | "audit";
+  }>({
+    tab: initialTab,
+    fromProp: initialTab,
+  });
+  const activeTab = tabState.fromProp === initialTab ? tabState.tab : initialTab;
+  const setActiveTab = (next: "tenants" | "users" | "support" | "audit") =>
+    setTabState({ tab: next, fromProp: initialTab });
 
-  React.useEffect(() => {
-    if (initialTab) {
-      setActiveTab(initialTab);
-    }
-  }, [initialTab]);
+  const [search, setSearch] = useState("");
 
   // Sub-filters
   const [tenantFilter, setTenantFilter] = useState<"ALL" | "ACTIVE" | "EXPIRED" | "SUSPENDED">("ALL");
@@ -214,27 +205,32 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ initialTab = "
   // Actions for Password/PIN Reset
   const handleOpenResetModal = (emp: EmployeeAccount) => {
     setResetModalUser(emp);
-    setNewPassword(emp.password || "TradePOS2026#");
-    setNewPin(emp.pin || "1234");
+    setNewPassword("");
+    setNewPin("");
     setCopiedSuccess(false);
   };
 
   const handleGenerateRandomCredentials = () => {
     const randomPin = String(Math.floor(1000 + Math.random() * 9000));
-    const randomPass = "Pass" + Math.floor(100 + Math.random() * 900) + "!";
+    const randomPass = "Pass" + Math.floor(1000 + Math.random() * 9000) + "#";
     setNewPin(randomPin);
     setNewPassword(randomPass);
   };
 
-  const handleSaveResetCredentials = (e: React.FormEvent) => {
+  const handleSaveResetCredentials = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetModalUser) return;
     if (newPin && !/^\d{4}$/.test(newPin)) {
       notifyCenter("Hitilafu", "Tafadhali weka PIN ya tarakimu 4 pekee.", "ERROR");
       return;
     }
-    adminResetCredentials(resetModalUser.id, newPassword, newPin);
-    setResetModalUser(null);
+    const res = await adminResetCredentials(resetModalUser.id, newPassword || undefined, newPin || undefined);
+    notifyCenter(
+      res.success ? "Imebadilishwa" : "Hitilafu",
+      res.message,
+      res.success ? "SUCCESS" : "ERROR"
+    );
+    if (res.success) setResetModalUser(null);
   };
 
   const handleCopyCredentials = () => {
@@ -454,7 +450,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ initialTab = "
             ].map((f) => (
               <button
                 key={f.id}
-                onClick={() => setTenantFilter(f.id as any)}
+                onClick={() => setTenantFilter(f.id as "ALL" | "ACTIVE" | "EXPIRED" | "SUSPENDED")}
                 className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
                   tenantFilter === f.id
                     ? "bg-[#1b2f09] text-[#E1FFAC]"
@@ -1187,7 +1183,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ initialTab = "
                   <label className="block text-xs font-bold text-[#233519] mb-1">Aina ya Tatizo</label>
                   <select
                     value={newTicketForm.category}
-                    onChange={(e) => setNewTicketForm((prev) => ({ ...prev, category: e.target.value as any }))}
+                    onChange={(e) => setNewTicketForm((prev) => ({ ...prev, category: e.target.value as SupportTicket["category"] }))}
                     className="w-full p-2.5 rounded-xl neu-input text-xs font-bold text-[#1c2e0e]"
                   >
                     <option value="LOGIN_PASSWORD">Nenosiri / PIN ya POS</option>
@@ -1201,7 +1197,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ initialTab = "
                   <label className="block text-xs font-bold text-[#233519] mb-1">Kipaumbele (Priority)</label>
                   <select
                     value={newTicketForm.priority}
-                    onChange={(e) => setNewTicketForm((prev) => ({ ...prev, priority: e.target.value as any }))}
+                    onChange={(e) => setNewTicketForm((prev) => ({ ...prev, priority: e.target.value as SupportTicket["priority"] }))}
                     className="w-full p-2.5 rounded-xl neu-input text-xs font-bold text-[#1c2e0e]"
                   >
                     <option value="HIGH">Kikubwa (High Priority)</option>

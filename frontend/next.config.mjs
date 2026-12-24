@@ -1,8 +1,10 @@
 /** @type {import('next').NextConfig} */
 
+const isProd = process.env.NODE_ENV === "production";
+
 const cspHeader = `
   default-src 'self';
-  script-src 'self' 'unsafe-inline' 'unsafe-eval';
+  script-src 'self' 'unsafe-inline'${isProd ? "" : " 'unsafe-eval'"};
   style-src 'self' 'unsafe-inline';
   img-src 'self' blob: data: https://images.unsplash.com https://*.unsplash.com;
   font-src 'self' data:;
@@ -10,11 +12,11 @@ const cspHeader = `
   manifest-src 'self';
   object-src 'none';
   base-uri 'self';
-  form-action 'self' https://pay.pesapal.com https://cybqa.pesapal.com https://wa.me;
+  form-action 'self' https://wa.me;
   frame-ancestors 'none';
-  connect-src 'self' https://pay.pesapal.com https://cybqa.pesapal.com https://miraculous-forgiveness-production-10d4.up.railway.app https://images.unsplash.com;
+  connect-src 'self' https://images.unsplash.com;
   upgrade-insecure-requests;
-`.replace(/\s{2,}/g, ' ').trim();
+`.replace(/\s{2,}/g, " ").trim();
 
 const nextConfig = {
   // Disable X-Powered-By header to prevent server fingerprinting
@@ -24,19 +26,17 @@ const nextConfig = {
   productionBrowserSourceMaps: false,
 
   compiler: {
-    removeConsole: process.env.NODE_ENV === 'production' ? { exclude: ['error'] } : false,
+    removeConsole: isProd ? { exclude: ["error"] } : false,
   },
 
-  // Disable server-side image optimizer to neutralize Next.js image DoS / SSRF vectors
+  // Keep image handling constrained to explicit domains / proxy route
   images: {
     unoptimized: true,
   },
 
-  eslint: {
-    ignoreDuringBuilds: true,
-  },
+  // Strict build verification enabled
   typescript: {
-    ignoreBuildErrors: true,
+    ignoreBuildErrors: false,
   },
 
   async headers() {
@@ -71,10 +71,6 @@ const nextConfig = {
           {
             key: "Permissions-Policy",
             value: "camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()",
-          },
-          {
-            key: "X-XSS-Protection",
-            value: "1; mode=block",
           },
           {
             key: "Cross-Origin-Opener-Policy",

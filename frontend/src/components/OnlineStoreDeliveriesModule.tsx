@@ -5,10 +5,7 @@ import { useApp } from "@/context/AppContext";
 import {
   Truck,
   Plus,
-  CheckCircle2,
-  Clock,
   MapPin,
-  Phone,
   User,
   ShieldCheck,
   AlertTriangle,
@@ -16,8 +13,6 @@ import {
   Package,
   Search,
   Check,
-  XCircle,
-  RotateCcw
 } from "lucide-react";
 import { OnlineOrder } from "@/types";
 
@@ -28,6 +23,7 @@ export const OnlineStoreDeliveriesModule: React.FC = () => {
     createOnlineOrder,
     updateOrderStatus,
     updateDeliveryDetails,
+    notifyCenter,
     user,
     language,
     t
@@ -45,7 +41,7 @@ export const OnlineStoreDeliveriesModule: React.FC = () => {
   const [address, setAddress] = useState("");
   const [selectedProductId, setSelectedProductId] = useState("");
   const [customItemDesc, setCustomItemDesc] = useState("");
-  const [quantity, setQuantity] = useState("1");
+  const [quantity] = useState("1");
   const [totalAmount, setTotalAmount] = useState("");
   const [deliveryFee, setDeliveryFee] = useState("3000");
   const [driverName, setDriverName] = useState("");
@@ -65,7 +61,13 @@ export const OnlineStoreDeliveriesModule: React.FC = () => {
   const handleSaveDelivery = (e: React.FormEvent) => {
     e.preventDefault();
     if (!customerName || !phone || !address) {
-      alert("Tafadhali jaza taarifa za mteja (Jina, Simu, na Eneo)!");
+      notifyCenter(
+        language === "sw" ? "Taarifa Zinakosekana" : "Missing Details",
+        language === "sw"
+          ? "Tafadhali jaza taarifa za mteja (Jina, Simu, na Eneo)!"
+          : "Please enter customer name, phone, and address.",
+        "WARNING"
+      );
       return;
     }
 

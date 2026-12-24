@@ -1,7 +1,9 @@
 "use client";
 
 import React, { useState } from "react";
+import Image from "next/image";
 import { useApp } from "@/context/AppContext";
+import type { LucideIcon } from "lucide-react";
 import {
   Store,
   ShoppingBag,
@@ -61,7 +63,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     isDayClosed,
     startNewDay,
     impersonatingTenantId,
-    adminExitImpersonation,
   } = useApp();
 
   const [collapsed, setCollapsed] = useState(false);
@@ -70,12 +71,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [pinError, setPinError] = useState("");
 
   const isSuperAdmin = user?.role === "SUPER_ADMIN" && !impersonatingTenantId;
-  const isOwner = user?.role === "OWNER" || (!user && !isSuperAdmin) || !!impersonatingTenantId;
+  const isOwner = Boolean(user && (user.role === "OWNER" || impersonatingTenantId));
   const pendingReportsCount = (dailyReports || []).filter((r) => r.status === "PENDING_REVIEW").length;
   const openTicketsCount = (supportTickets || []).filter((t) => t.status === "OPEN" || t.status === "IN_PROGRESS").length;
 
   // DEDICATED SAAS NAVIGATION FOR PLATFORM SUPER ADMIN (ZERO SHOP ITEMS)
-  const superAdminNav: { id: string; label: string; icon: any; badge?: string }[] = [
+  const superAdminNav: { id: string; label: string; icon: LucideIcon; badge?: string }[] = [
     {
       id: "admin-dashboard",
       label: language === "sw" ? "Dashibodi" : "Dashboard",
@@ -125,7 +126,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   // SEPARATE SIDEBAR BUTTONS FOR OWNER VS SELLERS (STRICT PRIVACY):
   // - Owner sees all 7 sections (including Dashibodi Kuu & Ripoti za Faida na Hasara)
   // - Sellers ONLY see their separate daily task buttons (1. Mauzo ya Leo, 2. Matumizi ya Leo, 3. Stoo & Bidhaa, 4. Kutrack Delivery, 5. Wateja & Madeni)
-  const mainDailyWorkflowNav: { id: string; label: string; icon: any; badge?: string }[] = isOwner
+  const mainDailyWorkflowNav: { id: string; label: string; icon: LucideIcon; badge?: string }[] = isOwner
     ? [
         {
           id: "dashboard",
@@ -203,7 +204,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       ];
 
   // LOWER SECTION FOR OWNER ONLY: MANAGEMENT & SETTINGS
-  const lowUsageNav: { id: string; label: string; icon: any; badge?: string }[] = [
+  const lowUsageNav: { id: string; label: string; icon: LucideIcon; badge?: string }[] = [
     { id: "employees", label: t.nav.employees, icon: UserCheck },
     {
       id: "profile",
@@ -232,24 +233,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
     onCloseMobile?.();
   };
 
-  const handleVerifyOwnerPin = (e: React.FormEvent) => {
+  const handleVerifyOwnerPin = async (e: React.FormEvent) => {
     e.preventDefault();
     const ownerAcc = employees.find((emp) => emp.role === "OWNER");
-    const expectedPin = ownerAcc?.pin || "1234";
-    if (ownerAcc && pinInput.trim() === expectedPin) {
-      switchEmployeeAccount(ownerAcc.id);
+    const ok = await switchEmployeeAccount(ownerAcc?.id || "owner", pinInput.trim());
+    if (ok) {
       setActiveModule("dashboard");
       setIsPinModalOpen(false);
       setPinInput("");
       setPinError("");
     } else {
-      setPinError(language === "sw" ? "PIN si sahihi! Tafadhali ingiza PIN sahihi ya Boss." : "Incorrect PIN! Please enter the correct Owner PIN.");
+      setPinError(
+        language === "sw"
+          ? "PIN si sahihi! Tafadhali ingiza PIN sahihi ya Mwenye Duka."
+          : "Incorrect PIN! Please enter the verified Owner PIN."
+      );
     }
   };
 
   const effectiveCollapsed = isMobileOpen ? false : collapsed;
 
-  const renderNavItem = (item: { id: string; label: string; icon: any; badge?: string }) => {
+  const renderNavItem = (item: { id: string; label: string; icon: LucideIcon; badge?: string }) => {
     const Icon = item.icon;
     const isActive =
       activeModule === item.id ||
@@ -318,7 +322,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 title={user?.name || (language === "sw" ? "Wasifu & Picha" : "Profile & Picture")}
               >
                 {user?.avatar ? (
-                  <img src={user.avatar} alt={user.name} className="w-full h-full object-cover" />
+                  <Image
+                    src={user.avatar}
+                    alt={user.name}
+                    width={36}
+                    height={36}
+                    unoptimized
+                    className="w-full h-full object-cover"
+                  />
                 ) : isSuperAdmin ? (
                   <ShieldAlert className="w-5 h-5" />
                 ) : (
@@ -350,7 +361,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
               title={user?.name || (language === "sw" ? "Wasifu & Picha" : "Profile & Picture")}
             >
               {user?.avatar ? (
-                <img src={user.avatar} alt={user.name} className="w-full h-full object-cover" />
+                <Image
+                  src={user.avatar}
+                  alt={user.name}
+                  width={36}
+                  height={36}
+                  unoptimized
+                  className="w-full h-full object-cover"
+                />
               ) : isSuperAdmin ? (
                 <ShieldAlert className="w-5 h-5" />
               ) : (

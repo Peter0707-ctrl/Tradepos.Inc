@@ -2,10 +2,9 @@
 
 import React from "react";
 import { useApp } from "@/context/AppContext";
-import { FileText, ShieldCheck, UserCheck, Clock } from "lucide-react";
 
 export const AuditLogsModule: React.FC = () => {
-  const { auditLogs, business } = useApp();
+  const { auditLogs } = useApp();
 
   return (
     <div className="flex-1 flex flex-col h-full p-4 lg:p-6 overflow-hidden">
@@ -30,23 +29,31 @@ export const AuditLogsModule: React.FC = () => {
             </tr>
           </thead>
           <tbody className="divide-y divide-[#eff5e9] text-[#1c2c0e]">
-            {auditLogs.map((log) => (
-              <tr key={log.id} className="hover:bg-[#FAFCF7] transition">
-                <td className="py-3 px-4 font-mono text-[11px] text-[#5d7355]">
-                  {log.timestamp}
-                </td>
-                <td className="py-3 px-4 font-bold">{log.userName}</td>
-                <td className="py-3 px-4">
-                  <span className="px-2 py-0.5 rounded-md bg-[#EDF2E8] font-bold text-[#233516] text-[10px]">
-                    {log.action}
-                  </span>
-                </td>
-                <td className="py-3 px-4 text-[#35482e]">{log.details}</td>
-                <td className="py-3 px-4 text-right font-mono text-[11px] text-[#6b8064]">
-                  {log.ipAddress || "197.250.199.14"}
+            {auditLogs.length === 0 ? (
+              <tr>
+                <td colSpan={5} className="py-8 text-center text-[#6b8064]">
+                  Hakuna kumbukumbu za ukaguzi zilizorekodiwa bado.
                 </td>
               </tr>
-            ))}
+            ) : (
+              auditLogs.map((log) => (
+                <tr key={log.id} className="hover:bg-[#FAFCF7] transition">
+                  <td className="py-3 px-4 font-mono text-[11px] text-[#5d7355]">
+                    {log.timestamp}
+                  </td>
+                  <td className="py-3 px-4 font-bold">{log.userName}</td>
+                  <td className="py-3 px-4">
+                    <span className="px-2 py-0.5 rounded-md bg-[#EDF2E8] font-bold text-[#233516] text-[10px]">
+                      {log.action}
+                    </span>
+                  </td>
+                  <td className="py-3 px-4 text-[#35482e]">{log.details}</td>
+                  <td className="py-3 px-4 text-right font-mono text-[11px] text-[#6b8064]">
+                    {log.ipAddress || "—"}
+                  </td>
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>

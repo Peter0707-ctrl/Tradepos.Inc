@@ -2,37 +2,75 @@
 
 import React, { useState } from "react";
 import { useApp } from "@/context/AppContext";
-import {
-  Plus,
-  Truck,
-  Building,
-  CheckCircle2,
-  Clock,
-  DollarSign,
-  Calendar,
-  AlertCircle
-} from "lucide-react";
-import { PurchaseOrder } from "@/types";
+import { getEatDateStr } from "@/lib/timezone";
+import { Plus } from "lucide-react";
 
 export const PurchasesSuppliersModule: React.FC = () => {
-  const { suppliers, purchaseOrders, createPurchaseOrder, addSupplier, products } = useApp();
+  const {
+    suppliers,
+    purchaseOrders,
+    createPurchaseOrder,
+    receivePurchaseOrder,
+    payPurchaseOrder,
+    addSupplier,
+    products,
+  } = useApp();
   const [activeTab, setActiveTab] = useState<"purchases" | "suppliers">("purchases");
 
   const [isPoModalOpen, setIsPoModalOpen] = useState(false);
   const [isSupplierModalOpen, setIsSupplierModalOpen] = useState(false);
+  const [payModalSupplierId, setPayModalSupplierId] = useState<string | null>(null);
+  const [payAmountInput, setPayAmountInput] = useState("");
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   // New PO form state
   const [selectedSupplierId, setSelectedSupplierId] = useState(suppliers[0]?.id || "");
   const [selectedProduct, setSelectedProduct] = useState(products[0]?.name || "");
   const [poQuantity, setPoQuantity] = useState("1");
   const [poBuyingPrice, setPoBuyingPrice] = useState("");
-  const [dueDate, setDueDate] = useState(() => new Date(Date.now() + 7 * 86400000).toISOString().split("T")[0]);
+  const [dueDate, setDueDate] = useState(() => getEatDateStr(7));
 
   // New Supplier form state
   const [supName, setSupName] = useState("");
   const [supPhone, setSupPhone] = useState("");
   const [supEmail, setSupEmail] = useState("");
   const [supAddress, setSupAddress] = useState("");
+
+  const handleReceivePo = async (poId: string) => {
+    setBusyId(poId);
+    try {
+      await receivePurchaseOrder(poId);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleOpenPayModal = (supplierId: string, owed: number) => {
+    setPayModalSupplierId(supplierId);
+    setPayAmountInput(String(owed > 0 ? owed : ""));
+  };
+
+  const handleSubmitSupplierPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!payModalSupplierId) return;
+    const amt = parseFloat(payAmountInput) || 0;
+    if (amt <= 0) return;
+    const openPo = purchaseOrders.find(
+      (po) => po.supplierId === payModalSupplierId && po.totalAmount > po.paidAmount
+    );
+    if (!openPo) {
+      setPayModalSupplierId(null);
+      return;
+    }
+    setBusyId(openPo.id);
+    try {
+      await payPurchaseOrder(openPo.id, amt);
+      setPayModalSupplierId(null);
+      setPayAmountInput("");
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const handleCreatePO = (e: React.FormEvent) => {
     e.preventDefault();
@@ -70,6 +108,8 @@ export const PurchasesSuppliersModule: React.FC = () => {
     setIsSupplierModalOpen(false);
     setSupName("");
     setSupPhone("");
+    setSupEmail("");
+    setSupAddress("");
   };
 
   const totalOwedToSuppliers = suppliers.reduce((acc, s) => acc + s.amountOwed, 0);
@@ -83,7 +123,8 @@ export const PurchasesSuppliersModule: React.FC = () => {
             Purchases & Supplier Relationship Management
           </h2>
           <p className="text-xs text-[#526848]">
-            Manage purchase orders, receiving, inventory stock addition and accounts payable debts.
+            Manage purchase orders, receiving, inventory stock addition and accounts payable debts
+            {totalOwedToSuppliers > 0 ? ` (Payable: TZS ${totalOwedToSuppliers.toLocaleString()})` : ""}.
           </p>
         </div>
 
@@ -169,9 +210,18 @@ export const PurchasesSuppliersModule: React.FC = () => {
                   </td>
                   <td className="py-3 px-4 text-[#5F7852]">{po.dueDate}</td>
                   <td className="py-3 px-4 text-right">
-                    <button className="px-2.5 py-1 rounded-lg bg-[#EDF3E6] hover:bg-[#E1FFAC] text-xs font-bold text-[#1B2F0B]">
-                      Receive Stock
-                    </button>
+                    {po.status === "RECEIVED" || po.status === "PAID" ? (
+                      <span className="text-[11px] font-bold text-emerald-700">✓ Stock Received</span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busyId === po.id}
+                        onClick={() => void handleReceivePo(po.id)}
+                        className="px-2.5 py-1 rounded-lg bg-[#EDF3E6] hover:bg-[#E1FFAC] text-xs font-bold text-[#1B2F0B] cursor-pointer disabled:opacity-50"
+                      >
+                        {busyId === po.id ? "Receiving..." : "Receive Stock"}
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -208,7 +258,12 @@ export const PurchasesSuppliersModule: React.FC = () => {
                     )}
                   </td>
                   <td className="py-3 px-4 text-right">
-                    <button className="px-2.5 py-1 rounded-lg bg-[#E1FFAC] hover:bg-[#D4F888] text-xs font-bold text-[#1B2F0B]">
+                    <button
+                      type="button"
+                      disabled={s.amountOwed <= 0}
+                      onClick={() => handleOpenPayModal(s.id, s.amountOwed)}
+                      className="px-2.5 py-1 rounded-lg bg-[#E1FFAC] hover:bg-[#D4F888] text-xs font-bold text-[#1B2F0B] cursor-pointer disabled:opacity-40"
+                    >
                       Pay Supplier
                     </button>
                   </td>
@@ -219,12 +274,48 @@ export const PurchasesSuppliersModule: React.FC = () => {
         </div>
       )}
 
+      {payModalSupplierId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4">
+          <div className="w-full max-w-sm bg-white rounded-3xl p-6 shadow-2xl border-2 border-[#BFE973]">
+            <h3 className="text-base font-black text-[#162709] mb-3">Record Supplier Payment</h3>
+            <form onSubmit={handleSubmitSupplierPayment} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-bold text-[#324925] mb-1">Amount (TZS)</label>
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  value={payAmountInput}
+                  onChange={(e) => setPayAmountInput(e.target.value)}
+                  className="w-full py-2 px-3 rounded-xl neu-input"
+                />
+              </div>
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPayModalSupplierId(null)}
+                  className="flex-1 py-2.5 rounded-xl bg-slate-100 text-slate-700 font-bold"
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="flex-1 py-2.5 rounded-xl neu-btn font-black">
+                  Confirm Payment
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* CREATE PO MODAL */}
       {isPoModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4">
           <div className="w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border-2 border-[#BFE973] animate-slide-up">
             <h3 className="text-base font-black text-[#162709] mb-4">Create Supplier Purchase Order</h3>
             <form onSubmit={handleCreatePO} className="space-y-3.5 text-xs">
+              <div className="hidden">
+                <input value={supEmail} onChange={(e) => setSupEmail(e.target.value)} readOnly />
+              </div>
               <div>
                 <label className="block font-bold text-[#324925] mb-1">Select Supplier</label>
                 <select

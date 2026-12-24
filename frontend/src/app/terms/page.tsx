@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import { ArrowLeft, Shield, FileCheck, CheckCircle2, ShoppingBag } from "lucide-react";
+import { ArrowLeft, FileCheck, ShoppingBag } from "lucide-react";
 
 export default function TermsPage() {
   return (
@@ -89,7 +89,7 @@ export default function TermsPage() {
               <div className="p-4 rounded-2xl bg-[#F6FAF0] border border-[#DCE8D0] space-y-1 text-xs font-semibold">
                 <p>• <strong>WhatsApp:</strong> 0673190311</p>
                 <p>• <strong>Simu ya Mkononi:</strong> 0779304500</p>
-                <p>• <strong>Barua Pepe:</strong> pj0040280@gmail.com</p>
+                <p>• <strong>Barua Pepe:</strong> support@crestpos.business</p>
               </div>
             </section>
           </div>

@@ -20,29 +20,27 @@ declare global {
 export type PwaInstallResult = "accepted" | "dismissed" | "ios" | "manual" | "installed";
 
 export function usePwaInstall() {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [isStandalone, setIsStandalone] = useState<boolean>(false);
-  const [isIos, setIsIos] = useState<boolean>(false);
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(() =>
+    typeof window !== "undefined" ? window.__deferredPwaPrompt || null : null
+  );
+  const [isStandalone, setIsStandalone] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    const nav = window.navigator as Navigator & { standalone?: boolean };
+    return (
+      window.matchMedia("(display-mode: standalone)").matches ||
+      nav.standalone === true
+    );
+  });
+  const [isIos] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    const ua = window.navigator.userAgent || "";
+    const win = window as Window & { MSStream?: unknown };
+    return /iPad|iPhone|iPod/.test(ua) && !win.MSStream;
+  });
   const [isInstalling, setIsInstalling] = useState<boolean>(false);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-
-    // 1. Check if already running as installed PWA
-    const standalone =
-      window.matchMedia("(display-mode: standalone)").matches ||
-      (window.navigator as any).standalone === true;
-    setIsStandalone(standalone);
-
-    // 2. Detect iOS Safari (which requires Share -> Add to Home Screen)
-    const ua = window.navigator.userAgent || "";
-    const iosDevice = /iPad|iPhone|iPod/.test(ua) && !(window as any).MSStream;
-    setIsIos(iosDevice);
-
-    // 3. Pick up any prompt captured early in layout.tsx before React hydrated
-    if (window.__deferredPwaPrompt) {
-      setDeferredPrompt(window.__deferredPwaPrompt);
-    }
 
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();

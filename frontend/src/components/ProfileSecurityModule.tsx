@@ -1,21 +1,15 @@
 "use client";
 
 import React, { useState, useRef } from "react";
+import Image from "next/image";
 import { useApp } from "@/context/AppContext";
 import {
-  User,
   Shield,
-  Key,
-  Mail,
-  Phone,
-  Building,
-  CheckCircle2,
-  Lock,
   Save,
   Camera,
   Trash2,
   Eye,
-  EyeOff
+  EyeOff,
 } from "lucide-react";
 
 const PRESET_AVATARS = [
@@ -26,11 +20,11 @@ const PRESET_AVATARS = [
 ];
 
 export const ProfileSecurityModule: React.FC = () => {
-  const { user, business, currentBranch, updateUserProfile, employees, language } = useApp();
+  const { user, business, currentBranch, updateUserProfile, employees, notifyCenter, language } = useApp();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Match current employee for existing PIN
+  // Match current employee for metadata (never exposes PINs)
   const matchedEmp = employees.find((e) => e.id === user?.id || e.email.toLowerCase() === user?.email.toLowerCase());
 
   const [name, setName] = useState(user?.name || "");
@@ -38,7 +32,7 @@ export const ProfileSecurityModule: React.FC = () => {
   const [phone, setPhone] = useState(user?.phone || "");
   const [avatar, setAvatar] = useState(user?.avatar || matchedEmp?.avatar || "");
 
-  const [posPin, setPosPin] = useState(user?.pin || matchedEmp?.pin || "1234");
+  const [posPin, setPosPin] = useState("");
   const [showPin, setShowPin] = useState(false);
 
   const [currentPwd, setCurrentPwd] = useState("");
@@ -46,24 +40,51 @@ export const ProfileSecurityModule: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
 
   const [isSaving, setIsSaving] = useState(false);
+  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
 
-  // Handle image upload from computer / phone
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Upload avatar image directly to S3 object storage bucket
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     if (file.size > 2 * 1024 * 1024) {
-      alert(language === "sw" ? "Picha isizidi ukubwa wa 2MB" : "Image size must be under 2MB");
+      notifyCenter(
+        language === "sw" ? "Faili Kubwa Mno" : "File Too Large",
+        language === "sw" ? "Picha isizidi ukubwa wa 2MB" : "Image size must be under 2MB",
+        "WARNING"
+      );
       return;
     }
 
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      if (typeof reader.result === "string") {
-        setAvatar(reader.result);
+    setIsUploadingAvatar(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("target", "avatar");
+      const res = await fetch("/api/uploads/avatar", {
+        method: "POST",
+        body: formData,
+      });
+      const data = (await res.json()) as { success?: boolean; url?: string; error?: string };
+      if (!res.ok || !data.url) {
+        notifyCenter(
+          language === "sw" ? "Upakiaji Umeshindikana" : "Upload Failed",
+          data.error || "Imeshindikana kupakia picha kwenye hifadhi ya wingu.",
+          "ERROR"
+        );
+        return;
       }
-    };
-    reader.readAsDataURL(file);
+      setAvatar(data.url);
+      notifyCenter(
+        language === "sw" ? "Picha Imepakiwa" : "Avatar Uploaded",
+        language === "sw" ? "Picha yako ya wasifu imehifadhiwa salama." : "Profile image saved.",
+        "SUCCESS"
+      );
+    } catch {
+      notifyCenter("Hitilafu", "Imeshindikana kuwasiliana na seva ya hifadhi.", "ERROR");
+    } finally {
+      setIsUploadingAvatar(false);
+    }
   };
 
   const handleUpdate = (e: React.FormEvent) => {
@@ -124,9 +145,12 @@ export const ProfileSecurityModule: React.FC = () => {
             <div className="flex items-center gap-4">
               <div className="relative group shrink-0">
                 {avatar ? (
-                  <img
+                  <Image
                     src={avatar}
-                    alt={name}
+                    alt={name || "Profile"}
+                    width={64}
+                    height={64}
+                    unoptimized
                     className="w-16 h-16 rounded-2xl object-cover border-2 border-[#8ECE28] shadow-sm"
                   />
                 ) : (
@@ -156,10 +180,17 @@ export const ProfileSecurityModule: React.FC = () => {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
+                    disabled={isUploadingAvatar}
                     onClick={() => fileInputRef.current?.click()}
-                    className="px-3 py-1.5 rounded-xl bg-[#E1FFAC] hover:bg-[#d5f98a] border border-[#9CE034] text-xs font-black text-[#172B08] transition cursor-pointer"
+                    className="px-3 py-1.5 rounded-xl bg-[#E1FFAC] hover:bg-[#d5f98a] border border-[#9CE034] text-xs font-black text-[#172B08] transition cursor-pointer disabled:opacity-50"
                   >
-                    {language === "sw" ? "Weka Picha Mpya" : "Change Photo"}
+                    {isUploadingAvatar
+                      ? language === "sw"
+                        ? "Inapakia..."
+                        : "Uploading..."
+                      : language === "sw"
+                      ? "Weka Picha Mpya"
+                      : "Change Photo"}
                   </button>
 
                   {avatar && (
@@ -194,7 +225,14 @@ export const ProfileSecurityModule: React.FC = () => {
                       avatar === preset ? "border-[#1B2F09] ring-2 ring-[#8ECE28]" : "border-transparent"
                     }`}
                   >
-                    <img src={preset} alt="preset" className="w-full h-full object-cover" />
+                    <Image
+                      src={preset}
+                      alt="preset"
+                      width={36}
+                      height={36}
+                      unoptimized
+                      className="w-full h-full object-cover"
+                    />
                   </button>
                 ))}
               </div>

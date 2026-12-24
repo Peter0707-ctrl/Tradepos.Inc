@@ -11,9 +11,12 @@ interface AuthModalProps {
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({ initialMode, onClose, onSuccess }) => {
-  const { loginUser, registerBusiness, t, language } = useApp();
-  const [mode, setMode] = useState<"login" | "register">(initialMode);
+  const { loginUser, registerBusiness, setActiveModule, language } = useApp();
+  const [mode, setMode] = useState<"login" | "register" | "forgot">(initialMode);
   const [step, setStep] = useState<number>(1);
+  const [forgotEmail, setForgotEmail] = useState("");
+  const [forgotStatus, setForgotStatus] = useState("");
+  const [isSendingForgot, setIsSendingForgot] = useState(false);
   
   // Login fields
   const [loginIdentifier, setLoginIdentifier] = useState("");
@@ -48,11 +51,44 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode, onClose, onSu
       const ok = await loginUser(loginIdentifier, "OWNER", loginPassword);
       if (ok) {
         onSuccess();
+      } else {
+        setLoginError(
+          language === "sw"
+            ? "Barua pepe/namba au nenosiri si sahihi."
+            : "Invalid credentials."
+        );
       }
-    } catch (err: any) {
-      setLoginError(err?.message || (language === "sw" ? "Hitilafu ya kuingia." : "Login error occurred."));
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "";
+      setLoginError(msg || (language === "sw" ? "Hitilafu ya kuingia." : "Login error occurred."));
     } finally {
       setIsLoggingIn(false);
+    }
+  };
+
+  const handleForgotSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!forgotEmail || isSendingForgot) return;
+    setIsSendingForgot(true);
+    setForgotStatus("");
+    try {
+      const res = await fetch("/api/auth/forgot-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: forgotEmail }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+      setForgotStatus(
+        data.message ||
+          data.error ||
+          (language === "sw"
+            ? "Ombi lako limepokelewa."
+            : "Request received.")
+      );
+    } catch {
+      setForgotStatus(language === "sw" ? "Hitilafu ya mtandao." : "Network error.");
+    } finally {
+      setIsSendingForgot(false);
     }
   };
 
@@ -75,17 +111,47 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode, onClose, onSu
     setStep(4);
   };
 
-  const handleCompletePaymentAndActivate = () => {
+  const handleCompletePaymentAndActivate = async () => {
     setIsProcessingPayment(true);
-    setTimeout(() => {
-      registerBusiness(
-        { name: regFullName, phone: regPhone, email: regEmail, pin: regPin || "1234", password: regPassword },
+    try {
+      const created = await registerBusiness(
+        {
+          name: regFullName,
+          phone: regPhone,
+          email: regEmail,
+          pin: regPin || undefined,
+          password: regPassword,
+        },
         { name: bizName, type: bizType, location: bizLocation },
         selectedPlan
       );
-      setIsProcessingPayment(false);
+      if (!created) {
+        setIsProcessingPayment(false);
+        return;
+      }
+
+      // Initiate real server checkout for the newly created business
+      const res = await fetch("/api/pesapal/checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          plan: selectedPlan,
+          durationMonths: 1,
+          customerName: bizName,
+          customerPhone: paymentPhone || regPhone,
+          customerEmail: regEmail,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { redirectUrl?: string };
+      if (res.ok && data.redirectUrl) {
+        window.open(data.redirectUrl, "_blank", "noopener,noreferrer");
+      }
+
+      setActiveModule("subscription");
       onSuccess();
-    }, 1000);
+    } finally {
+      setIsProcessingPayment(false);
+    }
   };
 
   return (
@@ -101,14 +167,66 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode, onClose, onSu
           <h2 className="text-2xl font-black text-[#152408]">
             {mode === "login"
               ? (language === "sw" ? "Karibu Tena" : "Sign In to TradePOS")
+              : mode === "forgot"
+              ? (language === "sw" ? "Rejesha Nenosiri" : "Reset Password")
               : (language === "sw" ? "Fungua Akaunti ya Biashara" : "Register Your Business")}
           </h2>
           <p className="text-xs text-[#4e6047] mt-1 font-semibold">
             {mode === "login"
               ? (language === "sw" ? "Ingia kwenye mfumo kusimamia mauzo na hesabu za biashara yako." : "Enter your credentials to access your store dashboard.")
+              : mode === "forgot"
+              ? (language === "sw" ? "Weka barua pepe au namba yako ya simu kutuma ombi la msaada." : "Enter your email or phone to request a reset.")
               : (language === "sw" ? `Hatua ya ${step} ya 4` : `Step ${step} of 4`)}
           </p>
         </div>
+
+        {mode === "forgot" && (
+          <form onSubmit={handleForgotSubmit} className="space-y-4">
+            <div>
+              <label className="block text-xs font-bold text-[#2d3f23] mb-1.5">
+                {language === "sw" ? "Barua Pepe au Namba ya Simu" : "Email or Phone Number"}
+              </label>
+              <input
+                type="text"
+                required
+                value={forgotEmail}
+                onChange={(e) => setForgotEmail(e.target.value)}
+                placeholder="owner@biashara.co.tz au 07..."
+                className="w-full py-3.5 px-4 rounded-2xl auth-neu-input text-sm text-[#142308]"
+              />
+            </div>
+            {forgotStatus && (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold text-center">
+                {forgotStatus}
+              </div>
+            )}
+            <button
+              type="submit"
+              disabled={isSendingForgot}
+              className="w-full py-3.5 rounded-2xl auth-neu-btn text-sm font-black shadow-md cursor-pointer disabled:opacity-60"
+            >
+              {isSendingForgot
+                ? language === "sw"
+                  ? "Inatuma..."
+                  : "Submitting..."
+                : language === "sw"
+                ? "Tuma Ombi la Msaada"
+                : "Submit Reset Request"}
+            </button>
+            <div className="text-center pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode("login");
+                  setForgotStatus("");
+                }}
+                className="text-xs font-bold text-[#1f3a07] hover:underline"
+              >
+                {language === "sw" ? "← Rudi kwenye Kuingia" : "← Back to Sign In"}
+              </button>
+            </div>
+          </form>
+        )}
 
         {/* ===================== LOGIN FORM ===================== */}
         {mode === "login" && (
@@ -134,7 +252,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode, onClose, onSu
                 </label>
                 <button
                   type="button"
-                  className="text-xs text-[#395e14] hover:underline font-bold"
+                  onClick={() => {
+                    setForgotEmail(loginIdentifier);
+                    setForgotStatus("");
+                    setMode("forgot");
+                  }}
+                  className="text-xs text-[#395e14] hover:underline font-bold cursor-pointer"
                 >
                   {language === "sw" ? "Umesahau Nenosiri?" : "Forgot Password?"}
                 </button>
@@ -360,7 +483,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode, onClose, onSu
             ].map((p) => (
               <div
                 key={p.id}
-                onClick={() => setSelectedPlan(p.id as any)}
+                onClick={() =>
+                  setSelectedPlan(
+                    p.id as "STARTER" | "PROFESSIONAL" | "BUSINESS" | "ENTERPRISE"
+                  )
+                }
                 className={`p-3.5 rounded-2xl cursor-pointer transition flex items-center justify-between ${
                   selectedPlan === p.id
                     ? "auth-neu-option-active"

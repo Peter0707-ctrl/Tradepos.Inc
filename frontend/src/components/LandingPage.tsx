@@ -12,7 +12,6 @@ import {
   DollarSign,
   Truck,
   Globe,
-  FileText,
   Check,
   ArrowRight,
   Cpu,
@@ -80,47 +79,60 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onLoginC
 
   const phrases = language === "sw" ? SW_PHRASES : EN_PHRASES;
 
-  const [phraseIndex, setPhraseIndex] = useState(0);
-  const [displayText, setDisplayText] = useState<string>(() => (language === "sw" ? SW_PHRASES[0] : EN_PHRASES[0]));
-  const [isDeleting, setIsDeleting] = useState(false);
+  const [phraseState, setPhraseState] = useState<{
+    lang: string;
+    index: number;
+    text: string;
+    deleting: boolean;
+  }>(() => ({
+    lang: language,
+    index: 0,
+    text: (language === "sw" ? SW_PHRASES : EN_PHRASES)[0],
+    deleting: false,
+  }));
 
-  // Synchronize immediately if language changes
+  const activeText =
+    phraseState.lang === language ? phraseState.text : phrases[0];
+  const displayText = activeText;
+
+  // Typewriter timer loop without synchronous setState in effect body
   useEffect(() => {
-    setDisplayText(language === "sw" ? SW_PHRASES[0] : EN_PHRASES[0]);
-    setPhraseIndex(0);
-    setIsDeleting(false);
-  }, [language]);
+    const activeIdx = phraseState.lang === language ? phraseState.index : 0;
+    const activeDeleting = phraseState.lang === language ? phraseState.deleting : false;
+    const currentPhrase = phrases[activeIdx % phrases.length];
 
-  // Robust typewriter timer loop
-  useEffect(() => {
-    let timer: NodeJS.Timeout;
-    const currentPhrase = phrases[phraseIndex % phrases.length];
-
-    if (!isDeleting) {
-      if (displayText.length < currentPhrase.length) {
-        timer = setTimeout(() => {
-          setDisplayText(currentPhrase.slice(0, displayText.length + 1));
-        }, 60);
-      } else {
-        // Sentence fully typed - pause for 2.5 seconds
-        timer = setTimeout(() => {
-          setIsDeleting(true);
-        }, 2500);
-      }
-    } else {
-      if (displayText.length > 0) {
-        timer = setTimeout(() => {
-          setDisplayText(currentPhrase.slice(0, displayText.length - 1));
-        }, 30);
-      } else {
-        // Sentence fully deleted - advance to next phrase
-        setIsDeleting(false);
-        setPhraseIndex((prev) => (prev + 1) % phrases.length);
-      }
+    let delay = 60;
+    if (!activeDeleting && activeText.length >= currentPhrase.length) {
+      delay = 2500;
+    } else if (activeDeleting && activeText.length > 0) {
+      delay = 30;
+    } else if (activeDeleting && activeText.length === 0) {
+      delay = 120;
     }
 
+    const timer = setTimeout(() => {
+      setPhraseState((prev) => {
+        const list = language === "sw" ? SW_PHRASES : EN_PHRASES;
+        const idx = prev.lang === language ? prev.index : 0;
+        const curText = prev.lang === language ? prev.text : list[0];
+        const del = prev.lang === language ? prev.deleting : false;
+        const target = list[idx % list.length];
+
+        if (!del) {
+          if (curText.length < target.length) {
+            return { lang: language, index: idx, text: target.slice(0, curText.length + 1), deleting: false };
+          }
+          return { lang: language, index: idx, text: curText, deleting: true };
+        }
+        if (curText.length > 0) {
+          return { lang: language, index: idx, text: curText.slice(0, curText.length - 1), deleting: true };
+        }
+        return { lang: language, index: (idx + 1) % list.length, text: "", deleting: false };
+      });
+    }, delay);
+
     return () => clearTimeout(timer);
-  }, [displayText, isDeleting, phraseIndex, phrases]);
+  }, [activeText, language, phraseState.deleting, phraseState.index, phraseState.lang, phrases]);
 
   const featureIcons = [ShoppingBag, Layers, Users, Calculator, Store, Truck, DollarSign, Cpu];
   const features = t.landing.features.map((item, idx) => ({
@@ -576,27 +588,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onLoginC
               © {new Date().getFullYear()} TradePOS Inc. Haki zote zimehifadhiwa.
             </p>
             <div className="flex items-center gap-6 text-[11px] text-[#B8D696]">
-              <a
-                href="#privacy"
-                onClick={(e) => {
-                  e.preventDefault();
-                  alert("Sera ya Faragha: Data za biashara yako ziko salama na zinalindwa kwa usimbaji fiche.");
-                }}
+              <Link
+                href="/privacy"
                 className="hover:text-white transition"
               >
                 Privacy Policy
-              </a>
+              </Link>
               <span>•</span>
-              <a
-                href="#terms"
-                onClick={(e) => {
-                  e.preventDefault();
-                  alert("Masharti ya Matumizi: Leseni na matumizi ya mfumo wa TradePOS.");
-                }}
+              <Link
+                href="/terms"
                 className="hover:text-white transition"
               >
                 Terms of Use
-              </a>
+              </Link>
               <span>•</span>
               <a href="tel:0779304500" className="hover:text-white transition">
                 Contact Support

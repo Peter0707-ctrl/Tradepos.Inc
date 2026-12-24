@@ -8,7 +8,6 @@ import { AuthModal } from "@/components/AuthModal";
 import { TopHeader } from "@/components/TopHeader";
 import { Sidebar } from "@/components/Sidebar";
 import { DashboardOverview } from "@/components/DashboardOverview";
-import { PosTerminal } from "@/components/PosTerminal";
 import { SalesLedgerModule } from "@/components/SalesLedgerModule";
 import { InventoryModule } from "@/components/InventoryModule";
 import { PurchasesSuppliersModule } from "@/components/PurchasesSuppliersModule";
@@ -18,13 +17,11 @@ import { CashRegisterModule } from "@/components/CashRegisterModule";
 import { MultiBranchWarehouseModule } from "@/components/MultiBranchWarehouseModule";
 import { EmployeesRolesModule } from "@/components/EmployeesRolesModule";
 import { OnlineStoreDeliveriesModule } from "@/components/OnlineStoreDeliveriesModule";
-import { ReportsCenterModule } from "@/components/ReportsCenterModule";
 import { SubscriptionBillingModule } from "@/components/SubscriptionBillingModule";
 import { BusinessSettingsModule } from "@/components/BusinessSettingsModule";
 import { ProfileSecurityModule } from "@/components/ProfileSecurityModule";
 import { HelpSupportModule } from "@/components/HelpSupportModule";
 import { NotificationCenterModule } from "@/components/NotificationCenterModule";
-import { SuperAdminPanel } from "@/components/SuperAdminPanel";
 import { AdminDashboardModule } from "@/components/AdminDashboardModule";
 import { CashierDashboardModule } from "@/components/CashierDashboardModule";
 import { AdminTenantsModule } from "@/components/AdminTenantsModule";
@@ -35,33 +32,32 @@ import { AiAssistantModal } from "@/components/AiAssistantModal";
 import {
   Store,
   ShoppingBag,
-  Receipt,
-  Package,
   Layers,
-  Truck,
-  Building,
   Building2,
   Users,
   DollarSign,
-  Calculator,
-  UserCheck,
-  Warehouse,
-  Globe,
-  ShoppingCart,
-  Send,
-  BarChart3,
   Bell,
-  Settings,
-  HelpCircle,
-  CreditCard,
-  User,
   MoreHorizontal,
   Bot,
-  X,
-  ShieldAlert,
-  Activity,
-  LayoutDashboard
+  LayoutDashboard,
 } from "lucide-react";
+
+const SUPER_ADMIN_MODULES = new Set([
+  "admin-dashboard",
+  "dashboard",
+  "super-admin",
+  "admin-tenants",
+  "admin-users",
+  "admin-support",
+  "audit-logs",
+  "notifications",
+  "settings",
+  "help",
+]);
+
+const FINANCE_ONLY_MODULES = new Set(["cash-register", "reports"]);
+const MANAGEMENT_ONLY_MODULES = new Set(["employees"]);
+const OWNER_ONLY_MODULES = new Set(["settings", "subscription"]);
 
 class AppErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -73,11 +69,10 @@ class AppErrorBoundary extends React.Component<
   }
 
   static getDerivedStateFromError(error: Error) {
-    return { hasError: true, errorMsg: error?.message || "Hitilafu imetokea kwenye ukurasa." };
-  }
-
-  componentDidCatch() {
-    // Suppress raw console error overlay
+    return {
+      hasError: true,
+      errorMsg: error?.message || "Hitilafu imetokea kwenye ukurasa.",
+    };
   }
 
   render() {
@@ -88,9 +83,11 @@ class AppErrorBoundary extends React.Component<
             <div className="w-10 h-10 rounded-xl bg-rose-100 text-rose-700 border border-rose-300 flex items-center justify-center mx-auto mb-2.5 font-black text-sm">
               !
             </div>
-            <h4 className="text-sm font-black text-rose-900">Hitilafu ya Mfumo Imerekebishwa</h4>
+            <h4 className="text-sm font-black text-rose-900">
+              Hitilafu ya Mfumo Imerekebishwa
+            </h4>
             <p className="text-xs font-bold text-[#495D3E] mt-1 leading-relaxed">
-              Mfumoumezuia hitilafu ndogo isiharibu ukurasa wako. Bonyeza hapa chini kuendelea.
+              Mfumo umezuia hitilafu ndogo isiharibu ukurasa wako. Bonyeza hapa chini kuendelea.
             </p>
             <button
               onClick={() => this.setState({ hasError: false, errorMsg: "" })}
@@ -115,115 +112,152 @@ function MainApp() {
     activeModule,
     setActiveModule,
     logoutUser,
-    isAiModalOpen,
     setIsAiModalOpen,
     t,
     language,
     impersonatingTenantId,
     adminExitImpersonation,
     business,
+    notifyCenter,
   } = useApp();
 
-  const [showSplash, setShowSplash] = useState(true);
+  const [splashDismissed, setSplashDismissed] = useState(false);
   const [authModal, setAuthModal] = useState<"login" | "register" | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
 
-  // If already logged in, skip splash screen directly
+  // Support PWA shortcuts & payment callbacks (?module=pos, ?module=subscription, ?paymentStatus=completed)
   React.useEffect(() => {
-    if (user) {
-      setShowSplash(false);
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const mod = params.get("module");
+    const payStatus = params.get("paymentStatus");
+    if (mod) {
+      setActiveModule(mod);
     }
-  }, [user]);
+    if (payStatus === "completed") {
+      notifyCenter(
+        language === "sw" ? "Malipo Yamethibitishwa!" : "Payment Verified!",
+        language === "sw"
+          ? "Leseni yako ya biashara imewashwa kikamilifu."
+          : "Your business license has been activated.",
+        "SUCCESS"
+      );
+    } else if (payStatus === "failed") {
+      notifyCenter(
+        language === "sw" ? "Malipo Hayajakamilika" : "Payment Incomplete",
+        language === "sw"
+          ? "Malipo hayakuthibitishwa. Unaweza kujaribu tena kwenye sehemu ya Malipo & Leseni."
+          : "Payment was not verified. Please retry in Billing.",
+        "WARNING"
+      );
+    }
+  }, [language, notifyCenter, setActiveModule]);
 
-  const isLoggedIn = !!user;
+  const showSplash = !splashDismissed && !user;
+  const isLoggedIn = Boolean(user);
   const isSuperAdmin = user?.role === "SUPER_ADMIN" && !impersonatingTenantId;
-  const isOwner = user?.role === "OWNER" || (!user && !isSuperAdmin) || !!impersonatingTenantId;
-
-  // Strict isolation:
-  // 1. Super Admin: SaaS platform only (super-admin, admin-users, admin-support, audit-logs, notifications, settings, help)
-  // 2. Boss/Owner: Full store management (dashboard, sales, expenses, inventory, customers, reports, etc.)
-  // 3. Cashier/Seller: POS and daily sales only
-  const superAdminModules = [
-    "admin-dashboard",
-    "dashboard",
-    "super-admin",
-    "admin-tenants",
-    "admin-users",
-    "admin-support",
-    "audit-logs",
-    "notifications",
-    "settings",
-    "help"
-  ];
-  const bossOnlyModules = ["cash-register", "reports", "employees", "settings", "subscription"];
+  const isOwner = Boolean(user && (user.role === "OWNER" || impersonatingTenantId));
+  const isManagerOrOwner = isOwner || user?.role === "MANAGER";
+  const isFinanceOrAbove = isManagerOrOwner || user?.role === "ACCOUNTANT";
 
   let effectiveModule = activeModule;
   if (isSuperAdmin) {
-    if (!superAdminModules.includes(activeModule)) {
+    if (!SUPER_ADMIN_MODULES.has(activeModule)) {
       effectiveModule = "admin-dashboard";
     }
-  } else if (!isOwner && bossOnlyModules.includes(activeModule)) {
-    effectiveModule = "sales";
+  } else if (isLoggedIn) {
+    if (OWNER_ONLY_MODULES.has(activeModule) && !isOwner) {
+      effectiveModule = "sales";
+    } else if (MANAGEMENT_ONLY_MODULES.has(activeModule) && !isManagerOrOwner) {
+      effectiveModule = "sales";
+    } else if (FINANCE_ONLY_MODULES.has(activeModule) && !isFinanceOrAbove) {
+      effectiveModule = "sales";
+    }
   }
 
   React.useEffect(() => {
-    if (isHydrated) {
-      if (isSuperAdmin && !superAdminModules.includes(activeModule)) {
-        setActiveModule("admin-dashboard");
-      } else if (!isSuperAdmin && !isOwner && bossOnlyModules.includes(activeModule)) {
-        setActiveModule("sales");
-      }
+    if (!isHydrated || !isLoggedIn) return;
+    if (isSuperAdmin && !SUPER_ADMIN_MODULES.has(activeModule)) {
+      setActiveModule("admin-dashboard");
+    } else if (!isSuperAdmin && effectiveModule !== activeModule) {
+      setActiveModule(effectiveModule);
     }
-  }, [isHydrated, isSuperAdmin, isOwner, activeModule, setActiveModule]);
+  }, [isHydrated, isLoggedIn, isSuperAdmin, activeModule, effectiveModule, setActiveModule]);
 
-
-  // Human readable title lookup
   const getModuleTitle = (mod: string) => {
     switch (mod) {
-      case "admin-dashboard": return language === "sw" ? "Dashibodi ya Admin" : "Admin Dashboard";
-      case "dashboard": return isSuperAdmin ? (language === "sw" ? "Dashibodi ya Admin" : "Admin Dashboard") : (language === "sw" ? "Dashibodi" : t.titles.dashboard);
-      case "sales": return language === "sw" ? "Mauzo ya Siku" : "Daily Sales";
+      case "admin-dashboard":
+        return language === "sw" ? "Dashibodi ya Admin" : "Admin Dashboard";
+      case "dashboard":
+        return isSuperAdmin
+          ? language === "sw"
+            ? "Dashibodi ya Admin"
+            : "Admin Dashboard"
+          : language === "sw"
+          ? "Dashibodi"
+          : t.titles.dashboard;
+      case "sales":
+      case "pos":
+        return language === "sw" ? "Mauzo ya Siku" : "Daily Sales";
       case "expenses":
-      case "accounting": return language === "sw" ? "Matumizi ya Siku" : "Daily Expenses";
+      case "accounting":
+        return language === "sw" ? "Matumizi ya Siku" : "Daily Expenses";
       case "products":
-      case "inventory": return language === "sw" ? "Stoo & Bidhaa" : "Store Stock";
+      case "inventory":
+        return language === "sw" ? "Stoo & Bidhaa" : "Store Stock";
       case "deliveries":
       case "orders":
-      case "online-store": return language === "sw" ? "Kutrack Delivery" : "Deliveries";
-      case "customers": return language === "sw" ? "Wateja & Madeni" : "Customers & Debts";
+      case "online-store":
+        return language === "sw" ? "Kutrack Delivery" : "Deliveries";
+      case "customers":
+        return language === "sw" ? "Wateja & Madeni" : "Customers & Debts";
       case "cash-register":
-      case "reports": return language === "sw" ? "Ripoti za Siku" : "Daily Reports";
-      case "purchases": return t.titles.purchases;
-      case "suppliers": return t.titles.suppliers;
-      case "employees": return t.titles.employees;
-      case "branches": return t.titles.branches;
-      case "warehouses": return t.titles.warehouses;
-      case "notifications": return language === "sw" ? "Matangazo na Taarifa za Mfumo" : "System Broadcasts";
-      case "settings": return language === "sw" ? "Mipangilio ya Jukwaa" : "Platform Settings";
-      case "help": return t.titles.help;
-      case "subscription": return t.titles.subscription;
-      case "profile": return t.titles.profile;
+      case "reports":
+        return language === "sw" ? "Ripoti za Siku" : "Daily Reports";
+      case "purchases":
+        return t.titles.purchases;
+      case "suppliers":
+        return t.titles.suppliers;
+      case "employees":
+        return t.titles.employees;
+      case "branches":
+        return t.titles.branches;
+      case "warehouses":
+        return t.titles.warehouses;
+      case "notifications":
+        return language === "sw" ? "Matangazo na Taarifa za Mfumo" : "System Broadcasts";
+      case "settings":
+        return language === "sw" ? "Mipangilio ya Jukwaa" : "Platform Settings";
+      case "help":
+        return t.titles.help;
+      case "subscription":
+        return t.titles.subscription;
+      case "profile":
+        return t.titles.profile;
       case "super-admin":
-      case "admin-tenants": return language === "sw" ? "Maduka & Usajili" : "Stores & Subscriptions";
-      case "admin-users": return language === "sw" ? "Watumiaji & Staff" : "All Users & Staff";
-      case "admin-support": return language === "sw" ? "Desk ya Msaada" : "Support & Issue Desk";
-      case "audit-logs": return language === "sw" ? "Kumbukumbu za Mfumo" : "Global Audit Logs";
-      default: return t.titles.dashboard;
+      case "admin-tenants":
+        return language === "sw" ? "Maduka & Usajili" : "Stores & Subscriptions";
+      case "admin-users":
+        return language === "sw" ? "Watumiaji & Staff" : "All Users & Staff";
+      case "admin-support":
+        return language === "sw" ? "Desk ya Msaada" : "Support & Issue Desk";
+      case "audit-logs":
+        return language === "sw" ? "Kumbukumbu za Mfumo" : "Global Audit Logs";
+      default:
+        return t.titles.dashboard;
     }
   };
 
   return (
     <div className="min-h-screen text-[#1E241E] flex flex-col font-sans antialiased overflow-x-clip">
-      {/* 5-SECOND BRANDED SPLASH SCREEN */}
       {showSplash && (
         <SplashScreen
           onFinish={() => {
-            setShowSplash(false);
+            setSplashDismissed(true);
           }}
         />
       )}
 
-      {/* AUTHENTICATION MODAL */}
       {authModal && (
         <AuthModal
           initialMode={authModal}
@@ -235,19 +269,15 @@ function MainApp() {
         />
       )}
 
-      {/* AI FLOATING ASSISTANT MODAL */}
       <AiAssistantModal />
 
-      {/* VIEW CONDITIONAL: PUBLIC WEBSITE OR LOGGED-IN CUSTOMER ACCOUNT */}
       {!isLoggedIn || view === "landing" ? (
         <LandingPage
           onGetStarted={() => setAuthModal("register")}
           onLoginClick={() => setAuthModal("login")}
         />
       ) : (
-        /* ===================== LOGGED-IN PROFESSIONAL BUSINESS MANAGEMENT OS ===================== */
         <div className="flex h-[100dvh] overflow-hidden bg-transparent">
-          {/* RESPONSIVE SIDEBAR (DESKTOP FIXED + MOBILE SLIDE-OVER DRAWER) */}
           <Sidebar
             activeModule={effectiveModule}
             setActiveModule={setActiveModule}
@@ -260,9 +290,7 @@ function MainApp() {
             }}
           />
 
-          {/* MAIN BUSINESS WORKSPACE CONTAINER */}
           <div className="flex-1 flex flex-col h-full min-w-0 overflow-hidden bg-[#F4F7EE]/95">
-            {/* SUPPORT DIAGNOSTIC BANNER */}
             {impersonatingTenantId && (
               <div className="bg-[#1b2f09] text-white border-b-2 border-[#E1FFAC] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-md z-50 shrink-0">
                 <div className="flex items-center gap-3">
@@ -270,7 +298,11 @@ function MainApp() {
                     SUPPORT DIAGNOSTIC MODE
                   </span>
                   <span className="text-xs text-white">
-                    Unakagua na kutatua matatizo kwenye duka la: <strong className="text-[#E1FFAC]">{business?.name || "Duka la Mteja"}</strong> ({business?.phone})
+                    Unakagua na kutatua matatizo kwenye duka la:{" "}
+                    <strong className="text-[#E1FFAC]">
+                      {business?.name || "Duka la Mteja"}
+                    </strong>{" "}
+                    ({business?.phone})
                   </span>
                 </div>
                 <button
@@ -282,7 +314,28 @@ function MainApp() {
               </div>
             )}
 
-            {/* TOP HEADER */}
+            {!isSuperAdmin &&
+              business &&
+              (business.subscriptionStatus === "PENDING" ||
+                business.subscriptionStatus === "EXPIRED") &&
+              effectiveModule !== "subscription" && (
+                <div className="bg-amber-50 border-b border-amber-300 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-amber-950 shrink-0">
+                  <span>
+                    {language === "sw"
+                      ? "Leseni ya biashara yako inasubiri malipo au imeisha muda wake. Kamilisha malipo kuwasha huduma zote."
+                      : "Your business subscription requires payment activation."}
+                  </span>
+                  {isOwner && (
+                    <button
+                      onClick={() => setActiveModule("subscription")}
+                      className="px-3 py-1 rounded-lg bg-[#1b2f09] text-[#E1FFAC] font-black text-[11px] hover:opacity-90 cursor-pointer"
+                    >
+                      {language === "sw" ? "Lipia Leseni Sasa" : "Activate License"}
+                    </button>
+                  )}
+                </div>
+              )}
+
             <TopHeader
               pageTitle={getModuleTitle(effectiveModule)}
               onNavigate={(mod) => setActiveModule(mod)}
@@ -294,51 +347,75 @@ function MainApp() {
               }}
             />
 
-            {/* CENTER BUSINESS WORKSPACE */}
             <main className="flex-1 overflow-hidden relative">
               {isSuperAdmin ? (
                 <>
-                  {(effectiveModule === "admin-dashboard" || effectiveModule === "dashboard") && (
+                  {(effectiveModule === "admin-dashboard" ||
+                    effectiveModule === "dashboard") && (
                     <AdminDashboardModule onNavigate={(m) => setActiveModule(m)} />
                   )}
-                  {(effectiveModule === "super-admin" || effectiveModule === "admin-tenants") && <AdminTenantsModule />}
+                  {(effectiveModule === "super-admin" ||
+                    effectiveModule === "admin-tenants") && <AdminTenantsModule />}
                   {effectiveModule === "admin-users" && <AdminUsersModule />}
                   {effectiveModule === "admin-support" && <AdminSupportDeskModule />}
                   {effectiveModule === "audit-logs" && <AuditLogsModule />}
-                  {effectiveModule === "notifications" && <NotificationCenterModule onNavigate={(m) => setActiveModule(m)} />}
+                  {effectiveModule === "notifications" && (
+                    <NotificationCenterModule onNavigate={(m) => setActiveModule(m)} />
+                  )}
                   {effectiveModule === "settings" && <BusinessSettingsModule />}
                   {effectiveModule === "help" && <HelpSupportModule />}
                 </>
               ) : (
                 <>
-                  {isOwner && (effectiveModule === "dashboard" || effectiveModule === "ai-assistant") && (
-                    <DashboardOverview onNavigate={(m) => setActiveModule(m)} />
+                  {isFinanceOrAbove &&
+                    (effectiveModule === "dashboard" ||
+                      effectiveModule === "ai-assistant") && (
+                      <DashboardOverview onNavigate={(m) => setActiveModule(m)} />
+                    )}
+                  {!isFinanceOrAbove &&
+                    (effectiveModule === "dashboard" ||
+                      effectiveModule === "ai-assistant") && (
+                      <CashierDashboardModule onNavigate={(m) => setActiveModule(m)} />
+                    )}
+                  {(effectiveModule === "sales" || effectiveModule === "pos") && (
+                    <SalesLedgerModule />
                   )}
-                  {!isOwner && (effectiveModule === "dashboard" || effectiveModule === "ai-assistant") && (
-                    <CashierDashboardModule onNavigate={(m) => setActiveModule(m)} />
-                  )}
-                  {(effectiveModule === "sales" || effectiveModule === "pos") && <SalesLedgerModule />}
-                  {(effectiveModule === "expenses" || effectiveModule === "accounting") && <ExpensesAccountingModule />}
-                  {(effectiveModule === "products" || effectiveModule === "inventory") && <InventoryModule />}
-                  {(effectiveModule === "online-store" || effectiveModule === "orders" || effectiveModule === "deliveries") && (
+                  {(effectiveModule === "expenses" ||
+                    effectiveModule === "accounting") && <ExpensesAccountingModule />}
+                  {(effectiveModule === "products" ||
+                    effectiveModule === "inventory") && <InventoryModule />}
+                  {(effectiveModule === "online-store" ||
+                    effectiveModule === "orders" ||
+                    effectiveModule === "deliveries") && (
                     <OnlineStoreDeliveriesModule />
                   )}
                   {effectiveModule === "customers" && <CustomersModule />}
-                  {isOwner && (effectiveModule === "cash-register" || effectiveModule === "reports") && <CashRegisterModule />}
-                  {(effectiveModule === "purchases" || effectiveModule === "suppliers") && <PurchasesSuppliersModule />}
-                  {isOwner && effectiveModule === "employees" && <EmployeesRolesModule onNavigate={(m) => setActiveModule(m)} />}
-                  {(effectiveModule === "branches" || effectiveModule === "warehouses") && <MultiBranchWarehouseModule />}
-                  {effectiveModule === "notifications" && <NotificationCenterModule onNavigate={(m) => setActiveModule(m)} />}
-                  {isOwner && effectiveModule === "settings" && <BusinessSettingsModule />}
+                  {isFinanceOrAbove &&
+                    (effectiveModule === "cash-register" ||
+                      effectiveModule === "reports") && <CashRegisterModule />}
+                  {(effectiveModule === "purchases" ||
+                    effectiveModule === "suppliers") && <PurchasesSuppliersModule />}
+                  {isManagerOrOwner && effectiveModule === "employees" && (
+                    <EmployeesRolesModule onNavigate={(m) => setActiveModule(m)} />
+                  )}
+                  {(effectiveModule === "branches" ||
+                    effectiveModule === "warehouses") && <MultiBranchWarehouseModule />}
+                  {effectiveModule === "notifications" && (
+                    <NotificationCenterModule onNavigate={(m) => setActiveModule(m)} />
+                  )}
+                  {isOwner && effectiveModule === "settings" && (
+                    <BusinessSettingsModule />
+                  )}
                   {effectiveModule === "help" && <HelpSupportModule />}
-                  {isOwner && effectiveModule === "subscription" && <SubscriptionBillingModule />}
+                  {isOwner && effectiveModule === "subscription" && (
+                    <SubscriptionBillingModule />
+                  )}
                   {effectiveModule === "profile" && <ProfileSecurityModule />}
                   {effectiveModule === "audit-logs" && <AuditLogsModule />}
                 </>
               )}
             </main>
 
-            {/* FLOATING ASK AI BUTTON (STORE MANAGEMENT ONLY) */}
             {!isSuperAdmin && (
               <button
                 onClick={() => setIsAiModalOpen(true)}
@@ -349,14 +426,16 @@ function MainApp() {
               </button>
             )}
 
-            {/* MOBILE BOTTOM NAVIGATION BAR */}
             <div className="md:hidden min-h-14 pb-[env(safe-area-inset-bottom)] bg-white border-t border-[#D8E6CC] px-1.5 py-1.5 flex items-center justify-around z-30 shrink-0 shadow-[0_-2px_10px_rgba(0,0,0,0.04)]">
               {isSuperAdmin ? (
                 <>
                   <button
                     onClick={() => setActiveModule("admin-dashboard")}
                     className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-bold ${
-                      effectiveModule === "admin-dashboard" || effectiveModule === "dashboard" ? "text-[#1C350A] font-black bg-[#E1FFAC]/60" : "text-[#627956]"
+                      effectiveModule === "admin-dashboard" ||
+                      effectiveModule === "dashboard"
+                        ? "text-[#1C350A] font-black bg-[#E1FFAC]/60"
+                        : "text-[#627956]"
                     }`}
                   >
                     <LayoutDashboard className="w-4 h-4" />
@@ -365,7 +444,10 @@ function MainApp() {
                   <button
                     onClick={() => setActiveModule("super-admin")}
                     className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-bold ${
-                      effectiveModule === "super-admin" || effectiveModule === "admin-tenants" ? "text-[#1C350A] font-black bg-[#E1FFAC]/60" : "text-[#627956]"
+                      effectiveModule === "super-admin" ||
+                      effectiveModule === "admin-tenants"
+                        ? "text-[#1C350A] font-black bg-[#E1FFAC]/60"
+                        : "text-[#627956]"
                     }`}
                   >
                     <Building2 className="w-4 h-4" />
@@ -374,7 +456,9 @@ function MainApp() {
                   <button
                     onClick={() => setActiveModule("admin-users")}
                     className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-bold ${
-                      effectiveModule === "admin-users" ? "text-[#1C350A] font-black bg-[#E1FFAC]/60" : "text-[#627956]"
+                      effectiveModule === "admin-users"
+                        ? "text-[#1C350A] font-black bg-[#E1FFAC]/60"
+                        : "text-[#627956]"
                     }`}
                   >
                     <Users className="w-4 h-4" />
@@ -383,7 +467,9 @@ function MainApp() {
                   <button
                     onClick={() => setActiveModule("notifications")}
                     className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-bold ${
-                      effectiveModule === "notifications" ? "text-[#1C350A] font-black bg-[#E1FFAC]/60" : "text-[#627956]"
+                      effectiveModule === "notifications"
+                        ? "text-[#1C350A] font-black bg-[#E1FFAC]/60"
+                        : "text-[#627956]"
                     }`}
                   >
                     <Bell className="w-4 h-4" />
@@ -402,7 +488,9 @@ function MainApp() {
                   <button
                     onClick={() => setActiveModule("dashboard")}
                     className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-bold ${
-                      effectiveModule === "dashboard" ? "text-[#1C350A] font-black bg-[#E1FFAC]/60" : "text-[#627956]"
+                      effectiveModule === "dashboard"
+                        ? "text-[#1C350A] font-black bg-[#E1FFAC]/60"
+                        : "text-[#627956]"
                     }`}
                   >
                     <Store className="w-4 h-4" />
@@ -412,7 +500,9 @@ function MainApp() {
                   <button
                     onClick={() => setActiveModule("sales")}
                     className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-bold ${
-                      effectiveModule === "sales" ? "text-[#1C350A] font-black bg-[#E1FFAC]/60" : "text-[#627956]"
+                      effectiveModule === "sales"
+                        ? "text-[#1C350A] font-black bg-[#E1FFAC]/60"
+                        : "text-[#627956]"
                     }`}
                   >
                     <ShoppingBag className="w-4 h-4" />
@@ -422,7 +512,9 @@ function MainApp() {
                   <button
                     onClick={() => setActiveModule("expenses")}
                     className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-bold ${
-                      effectiveModule === "expenses" ? "text-[#1C350A] font-black bg-[#E1FFAC]/60" : "text-[#627956]"
+                      effectiveModule === "expenses"
+                        ? "text-[#1C350A] font-black bg-[#E1FFAC]/60"
+                        : "text-[#627956]"
                     }`}
                   >
                     <DollarSign className="w-4 h-4" />
@@ -432,7 +524,10 @@ function MainApp() {
                   <button
                     onClick={() => setActiveModule("inventory")}
                     className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-bold ${
-                      effectiveModule === "inventory" || effectiveModule === "products" ? "text-[#1C350A] font-black bg-[#E1FFAC]/60" : "text-[#627956]"
+                      effectiveModule === "inventory" ||
+                      effectiveModule === "products"
+                        ? "text-[#1C350A] font-black bg-[#E1FFAC]/60"
+                        : "text-[#627956]"
                     }`}
                   >
                     <Layers className="w-4 h-4" />

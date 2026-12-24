@@ -3,21 +3,17 @@
 import React, { useState } from "react";
 import { useApp } from "@/context/AppContext";
 import {
-  Bot,
   Send,
   X,
-  TrendingUp,
-  AlertTriangle,
+  Bot,
   Lightbulb,
-  CheckCircle2,
-  HelpCircle
 } from "lucide-react";
 
 export const AiAssistantModal: React.FC = () => {
-  const { isAiModalOpen, setIsAiModalOpen, products, sales, expenses, customers, business, user, language } = useApp();
+  const { isAiModalOpen, setIsAiModalOpen, products, sales, expenses, business, user, language } = useApp();
   const [query, setQuery] = useState("");
   const [messages, setMessages] = useState<
-    { sender: "user" | "ai"; text: string; details?: any; type?: "FACT" | "PREDICTION" | "RECOMMENDATION" }[]
+    { sender: "user" | "ai"; text: string; details?: Record<string, unknown>; type?: "FACT" | "PREDICTION" | "RECOMMENDATION" }[]
   >([
     {
       sender: "ai",
@@ -36,7 +32,7 @@ export const AiAssistantModal: React.FC = () => {
       const prod = products.find(
         (p) => p.id === item.productId || p.name.toLowerCase() === item.productName.toLowerCase()
       );
-      const unitCost = prod ? prod.buyingPrice : Math.round(item.price * 0.7);
+      const unitCost = prod && prod.buyingPrice > 0 ? prod.buyingPrice : 0;
       return iAcc + (item.price - unitCost) * item.quantity;
     }, 0);
     return acc + saleProfit;
@@ -87,6 +83,7 @@ export const AiAssistantModal: React.FC = () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           query: question,
+          language,
           context: {
             businessName: business?.name || "TradePOS Merchant",
             salesTotal: totalSalesAmount,
@@ -112,7 +109,7 @@ export const AiAssistantModal: React.FC = () => {
       } else {
         throw new Error("Failed to fetch from Copetra AI");
       }
-    } catch (error) {
+    } catch {
       // Offline / network fallback calculation
       const q = question.toLowerCase();
       let fallbackText = "";

@@ -4,7 +4,6 @@ import React, { useState } from "react";
 import { useApp } from "@/context/AppContext";
 import { EmployeeAccount } from "@/types";
 import {
-  Users,
   Search,
   KeyRound,
   Lock,
@@ -13,11 +12,6 @@ import {
   Copy,
   Check,
   XCircle,
-  Phone,
-  Mail,
-  Building2,
-  ShieldCheck,
-  UserCheck
 } from "lucide-react";
 
 export const AdminUsersModule: React.FC = () => {
@@ -68,27 +62,32 @@ export const AdminUsersModule: React.FC = () => {
 
   const handleOpenResetModal = (emp: EmployeeAccount) => {
     setResetModalUser(emp);
-    setNewPassword(emp.password || "TradePOS2026#");
-    setNewPin(emp.pin || "1234");
+    setNewPassword("");
+    setNewPin("");
     setCopiedSuccess(false);
   };
 
   const handleGenerateRandomCredentials = () => {
     const randomPin = String(Math.floor(1000 + Math.random() * 9000));
-    const randomPass = "Pass" + Math.floor(100 + Math.random() * 900) + "!";
+    const randomPass = "Pass" + Math.floor(1000 + Math.random() * 9000) + "#";
     setNewPin(randomPin);
     setNewPassword(randomPass);
   };
 
-  const handleSaveResetCredentials = (e: React.FormEvent) => {
+  const handleSaveResetCredentials = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetModalUser) return;
     if (newPin && !/^\d{4}$/.test(newPin)) {
       notifyCenter("Hitilafu", "Tafadhali weka PIN ya tarakimu 4 pekee.", "ERROR");
       return;
     }
-    adminResetCredentials(resetModalUser.id, newPassword, newPin);
-    setResetModalUser(null);
+    const res = await adminResetCredentials(resetModalUser.id, newPassword || undefined, newPin || undefined);
+    notifyCenter(
+      res.success ? "Imebadilishwa" : "Hitilafu",
+      res.message,
+      res.success ? "SUCCESS" : "ERROR"
+    );
+    if (res.success) setResetModalUser(null);
   };
 
   const handleCopyCredentials = () => {

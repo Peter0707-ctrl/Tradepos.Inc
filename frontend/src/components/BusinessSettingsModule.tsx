@@ -3,15 +3,9 @@
 import React, { useState } from "react";
 import { useApp } from "@/context/AppContext";
 import {
-  Settings,
-  Building,
-  CreditCard,
-  Shield,
-  Bell,
   Globe,
-  Sliders,
   Check,
-  Save
+  Save,
 } from "lucide-react";
 
 export const BusinessSettingsModule: React.FC = () => {

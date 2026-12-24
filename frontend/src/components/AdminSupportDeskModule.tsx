@@ -4,19 +4,15 @@ import React, { useState } from "react";
 import { useApp } from "@/context/AppContext";
 import { SupportTicket, EmployeeAccount } from "@/types";
 import {
-  LifeBuoy,
   Plus,
   Search,
   CheckCircle,
   Phone,
   Eye,
-  KeyRound,
   XCircle,
-  AlertCircle,
-  Clock,
   RefreshCw,
   Copy,
-  Check
+  Check,
 } from "lucide-react";
 
 export const AdminSupportDeskModule: React.FC = () => {
@@ -129,23 +125,32 @@ export const AdminSupportDeskModule: React.FC = () => {
     const targetEmp = employees.find((e) => e.tenantId === tenantId);
     if (targetEmp) {
       setResetModalUser(targetEmp);
-      setNewPassword(targetEmp.password || "TradePOS2026#");
-      setNewPin(targetEmp.pin || "1234");
+      setNewPassword("");
+      setNewPin("");
       setCopiedSuccess(false);
     } else {
       notifyCenter("Taarifa", "Akaunti ya mtumiaji haikupatikana kwa duka hili.", "INFO");
     }
   };
 
-  const handleSaveResetCredentials = (e: React.FormEvent) => {
+  const handleSaveResetCredentials = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetModalUser) return;
     if (newPin && !/^\d{4}$/.test(newPin)) {
       notifyCenter("Hitilafu", "Tafadhali weka PIN ya tarakimu 4 pekee.", "ERROR");
       return;
     }
-    adminResetCredentials(resetModalUser.id, newPassword, newPin);
-    setResetModalUser(null);
+    const res = await adminResetCredentials(
+      resetModalUser.id,
+      newPassword || undefined,
+      newPin || undefined
+    );
+    notifyCenter(
+      res.success ? "Imebadilishwa" : "Hitilafu",
+      res.message,
+      res.success ? "SUCCESS" : "ERROR"
+    );
+    if (res.success) setResetModalUser(null);
   };
 
   const handleCopyCredentials = () => {
@@ -520,7 +525,7 @@ export const AdminSupportDeskModule: React.FC = () => {
                   <label className="block text-xs font-bold text-[#233519] mb-1">Aina ya Tatizo</label>
                   <select
                     value={newTicketForm.category}
-                    onChange={(e) => setNewTicketForm((prev) => ({ ...prev, category: e.target.value as any }))}
+                    onChange={(e) => setNewTicketForm((prev) => ({ ...prev, category: e.target.value as SupportTicket["category"] }))}
                     className="w-full p-2.5 rounded-xl neu-input text-xs font-bold text-[#1c2e0e]"
                   >
                     <option value="LOGIN_PASSWORD">Nenosiri / PIN ya POS</option>
@@ -534,7 +539,7 @@ export const AdminSupportDeskModule: React.FC = () => {
                   <label className="block text-xs font-bold text-[#233519] mb-1">Kipaumbele (Priority)</label>
                   <select
                     value={newTicketForm.priority}
-                    onChange={(e) => setNewTicketForm((prev) => ({ ...prev, priority: e.target.value as any }))}
+                    onChange={(e) => setNewTicketForm((prev) => ({ ...prev, priority: e.target.value as SupportTicket["priority"] }))}
                     className="w-full p-2.5 rounded-xl neu-input text-xs font-bold text-[#1c2e0e]"
                   >
                     <option value="HIGH">Kikubwa (High Priority)</option>

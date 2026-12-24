@@ -3,7 +3,6 @@
 import React, { useState } from "react";
 import { useApp } from "@/context/AppContext";
 import {
-  Package,
   Plus,
   AlertTriangle,
   Search,
@@ -14,7 +13,6 @@ import {
   TrendingDown,
   TrendingUp,
   X,
-  CheckCircle2
 } from "lucide-react";
 
 export const InventoryModule: React.FC = () => {
@@ -145,11 +143,6 @@ export const InventoryModule: React.FC = () => {
   }));
 
   const totalCurrentStockUnits = allBreakdowns.reduce((acc, b) => acc + b.currentStock, 0);
-  const totalCurrentStockValue = allBreakdowns.reduce(
-    (acc, b) => acc + b.currentStock * b.product.buyingPrice,
-    0
-  );
-
   const totalStockInQty = allBreakdowns.reduce((acc, b) => acc + b.totalEnteredIn, 0);
   const totalStockInValue = allBreakdowns.reduce(
     (acc, b) => acc + b.totalEnteredIn * b.product.buyingPrice,
@@ -159,14 +152,6 @@ export const InventoryModule: React.FC = () => {
   const totalSoldOutQty = allBreakdowns.reduce((acc, b) => acc + b.totalSoldOut, 0);
   const totalManualOutQty = allBreakdowns.reduce((acc, b) => acc + b.manualOut, 0);
   const totalStockOutQty = totalSoldOutQty + totalManualOutQty;
-  const totalStockOutValue = allBreakdowns.reduce(
-    (acc, b) => acc + b.totalOut * b.product.sellingPrice,
-    0
-  );
-
-  const totalUnrecordedBundlesAlert = allBreakdowns.filter(
-    (b) => b.unrecordedBundlesFromStore > 0 && b.totalSoldOut > 0
-  );
 
   const filteredBreakdowns = allBreakdowns.filter(
     ({ product }) =>

@@ -1,81 +1,138 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  checkPersistentRateLimit,
+  getAuthenticatedSession,
+  getClientIp,
+  recordPersistentFailedAttempt,
+} from "@/lib/auth";
+import { withTenantDb } from "@/lib/db";
 
-export const dynamic = "force-dynamic";
+interface StoreContextPayload {
+  business?: { name?: string; currency?: string };
+  totalRevenue?: number;
+  productCount?: number;
+  lowStockCount?: number;
+}
+
+function buildLocalBusinessBrief(prompt: string, ctx: StoreContextPayload, lang: string): string {
+  const lower = prompt.toLowerCase();
+  const biz = ctx.business?.name || "Biashara yako";
+  const cur = ctx.business?.currency || "TZS";
+  const rev = Number(ctx.totalRevenue || 0).toLocaleString();
+  const low = Number(ctx.lowStockCount || 0);
+  const count = Number(ctx.productCount || 0);
+
+  if (lower.includes("stoo") || lower.includes("stock") || lower.includes("inventory")) {
+    return lang === "en"
+      ? `Stock Analysis for ${biz}: You have ${count} active products tracked, with ${low} item(s) at or below minimum stock levels. Prioritize restocking low-stock items to prevent lost sales.`
+      : `Uchambuzi wa Stoo (${biz}): Kuna bidhaa ${count} zilizosajiliwa, na bidhaa ${low} zimefikia kiwango cha chini cha tahadhari. Hakikisha unaongeza mzigo wa bidhaa hizo mapema ili usipoteze wateja.`;
+  }
+
+  return lang === "en"
+    ? `Business Snapshot (${biz}): Recorded sales total ${cur} ${rev}, with ${count} tracked items (${low} low-stock alerts). Ask me specifically about sales trends, low stock, expenses, or daily shift reconciliation.`
+    : `Muhtasari wa ${biz}: Jumla ya mauzo yaliyorekodiwa ni ${cur} ${rev}, ikiwa na bidhaa ${count} kwenye stoo (${low} zimepungua chini ya kiwango). Unaweza kuniuliza kuhusu stoo, matumizi, au faida ya mauzo.`;
+}
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json().catch(() => ({}));
-    const { query, context } = body;
-
-    if (!query || typeof query !== "string" || query.trim().length === 0) {
-      return NextResponse.json({ error: "Query is required" }, { status: 400 });
+    const session = await getAuthenticatedSession(req);
+    if (!session || !session.effectiveTenantId) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    if (query.length > 2000) {
+    const clientIp = getClientIp(req);
+    const rateKey = `ai:${session.userId}:${clientIp}`;
+    const limit = await checkPersistentRateLimit(rateKey);
+    if (limit.blocked) {
       return NextResponse.json(
-        { error: "Swali lako ni refu mno. Tafadhali fupisha swali lako liwe chini ya herufi 2000." },
+        { error: "Umetuma maombi mengi kwa haraka. Tafadhali subiri kidogo." },
+        { status: 429 }
+      );
+    }
+    await recordPersistentFailedAttempt(rateKey, 30, 5);
+
+    const body = await req.json().catch(() => null);
+    const message = String(body?.message || body?.query || "").trim().slice(0, 1500);
+    const language = body?.language === "en" ? "en" : "sw";
+
+    if (!message) {
+      return NextResponse.json(
+        { error: "Tafadhali andika swali au ombi lako." },
         { status: 400 }
       );
     }
 
-    const businessName = context?.businessName || "Biashara Yangu";
-    const salesTotal = context?.salesTotal ? Number(context.salesTotal).toLocaleString() : "0";
-    const expensesTotal = context?.expensesTotal ? Number(context.expensesTotal).toLocaleString() : "0";
-    const lowStockList = context?.lowStockItems?.length > 0 ? context.lowStockItems.join(", ") : "Hakuna bidhaa inayoisha";
-    const currency = context?.currency || "TZS";
-
-    const prompt = `Wewe ni Copetra AI, mfumo mahiri wa kiintelijensia ya biashara uliounganishwa ndani ya TradePOS (engineered by PJ Copetranova).
-Unamsaidia mmiliki wa biashara: "${businessName}" nchini Tanzania.
-
-Taarifa za Moja kwa Moja za Biashara Hii Leo:
-- Mauzo ya Leo: ${currency} ${salesTotal} (${context?.transactionsCount || 0} wateja)
-- Matumizi ya Leo: ${currency} ${expensesTotal}
-- Bidhaa Zinazoisha Stoo (Low Stock): ${lowStockList}
-- Jumla ya Bidhaa Kwenye Mfumo: ${context?.productsCount || 0}
-
-Swali la Mmiliki wa Biashara:
-"${query}"
-
-Jibu kwa weledi, lugha fasaha (Kiswahili au Kiingereza kulingana na swali lilivyoulizwa), ukitoa ushauri wa kibiashara wenye tija, mikakati ya kuongeza faida, na utatuzi wa changamoto za biashara. Kuwa mfupi na mwenye hoja zinazotekelezeka.`;
-
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 20000); // 20s timeout
-
-    const copetraEndpoint =
-      process.env.COPETRA_API_URL ||
-      "https://miraculous-forgiveness-production-10d4.up.railway.app/api/chat";
-
-    const copetraRes = await fetch(copetraEndpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "User-Agent": "TradePOS-Copetra-Bridge/2.0",
-      },
-      body: JSON.stringify({
-        message: prompt,
-      }),
-      signal: controller.signal,
+    // Load verified summary metrics directly from PostgreSQL (never trust client context blindly)
+    const dbSummary = await withTenantDb(session.effectiveTenantId, async (client) => {
+      const bizQ = await client.query<{ name: string; currency: string }>(
+        `SELECT name, currency FROM businesses WHERE id = $1`,
+        [session.effectiveTenantId]
+      );
+      const salesQ = await client.query<{ rev: number }>(
+        `SELECT COALESCE(SUM(total), 0)::float8 AS rev FROM sales WHERE tenant_id = $1 AND status = 'COMPLETED'`,
+        [session.effectiveTenantId]
+      );
+      const stockQ = await client.query<{ total_cnt: number; low_cnt: number }>(
+        `SELECT COUNT(*)::int AS total_cnt,
+                COUNT(*) FILTER (WHERE stock_quantity <= min_stock)::int AS low_cnt
+         FROM products WHERE tenant_id = $1 AND COALESCE(is_deleted, FALSE) = FALSE`,
+        [session.effectiveTenantId]
+      );
+      return {
+        business: bizQ.rows[0],
+        totalRevenue: salesQ.rows[0]?.rev || 0,
+        productCount: stockQ.rows[0]?.total_cnt || 0,
+        lowStockCount: stockQ.rows[0]?.low_cnt || 0,
+      };
     });
 
-    clearTimeout(timeout);
+    const upstreamUrl = process.env.COPETRA_API_URL?.trim();
+    if (upstreamUrl && upstreamUrl.startsWith("https://")) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 8000);
+        const upstreamRes = await fetch(`${upstreamUrl.replace(/\/+$/, "")}/v1/chat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            message,
+            language,
+            context: dbSummary,
+          }),
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
 
-    if (copetraRes.ok) {
-      const data = await copetraRes.json();
-      return NextResponse.json({
-        response: data.response || "Copetra AI imefanikiwa kuchakata uchambuzi wa biashara yako.",
-        engine: "Copetra AI (PJKRONX Engine)",
-        status: "success",
-      });
-    } else {
-      throw new Error(`Copetra API returned status ${copetraRes.status}`);
+        if (upstreamRes.ok) {
+          const data = (await upstreamRes.json()) as {
+            reply?: string;
+            response?: string;
+            message?: string;
+          };
+          const answer = data.reply || data.response || data.message;
+          if (answer) {
+            return NextResponse.json({
+              reply: answer,
+              response: answer,
+              source: "assistant",
+            });
+          }
+        }
+      } catch {
+        // Fallback gracefully without leaking upstream URL or error stack
+      }
     }
-  } catch (error: any) {
-    console.error("Copetra AI bridge error:", error?.message || error);
-    // Intelligent local fallback if network is offline or remote service is unreachable
+
+    const localAnswer = buildLocalBusinessBrief(message, dbSummary, language);
     return NextResponse.json({
-      response: `[Copetra AI Offline Fallback] Mfumo wa uchambuzi wa ndani wa TradePOS unaonyesha mauzo na stoo yako viko salama. Endelea kufuatilia wateja wako na bidhaa zinazoisha kwa ukaribu.`,
-      engine: "Copetra Local Fallback",
-      status: "fallback",
+      reply: localAnswer,
+      response: localAnswer,
+      source: "analytics",
     });
+  } catch {
+    return NextResponse.json(
+      { error: "Msaidizi wa akili bandia hapatikani kwa muda huu." },
+      { status: 500 }
+    );
   }
 }

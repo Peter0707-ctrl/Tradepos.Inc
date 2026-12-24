@@ -1,12 +1,12 @@
 "use client";
 
 import React, { useState, useRef, useEffect } from "react";
+import Image from "next/image";
 import { useApp } from "@/context/AppContext";
 import { usePwaInstall } from "@/hooks/usePwaInstall";
 import {
   Bell,
   HelpCircle,
-  Globe,
   ChevronDown,
   User,
   Shield,
@@ -15,7 +15,7 @@ import {
   Settings,
   Lock,
   Download,
-  Menu
+  Menu,
 } from "lucide-react";
 
 interface TopHeaderProps {
@@ -57,7 +57,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   const profileRef = useRef<HTMLDivElement>(null);
 
   const isSuperAdmin = user?.role === "SUPER_ADMIN" && !impersonatingTenantId;
-  const isOwner = user?.role === "OWNER" || (!user && !isSuperAdmin) || !!impersonatingTenantId;
+  const isOwner = Boolean(user && (user.role === "OWNER" || impersonatingTenantId));
 
   const handleInstallPwa = async () => {
     const result = await triggerInstall();
@@ -102,20 +102,24 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const handleConfirmBossPin = (e: React.FormEvent) => {
+  const handleConfirmBossPin = async (e: React.FormEvent) => {
     e.preventDefault();
-    const targetBoss = employees.find((emp) => emp.id === pendingBossEmpId) || employees.find((emp) => emp.role === "OWNER");
-    const expectedPin = targetBoss?.pin || "1234";
-    if (targetBoss && pinInput.trim() === expectedPin) {
-      switchEmployeeAccount(targetBoss.id);
+    const targetEmp =
+      employees.find((emp) => emp.id === pendingBossEmpId) ||
+      employees.find((emp) => emp.role === "OWNER");
+    const ok = await switchEmployeeAccount(targetEmp?.id || "owner", pinInput.trim());
+    if (ok) {
+      const dest = targetEmp?.role === "OWNER" ? "dashboard" : "sales";
       setPendingBossEmpId(null);
       setPinInput("");
       setPinError("");
-      onNavigate("dashboard");
+      onNavigate(dest);
     } else {
-      const errMsg = "PIN ya Boss si sahihi! Tafadhali jaribu tena.";
+      const errMsg =
+        language === "sw"
+          ? "PIN si sahihi! Tafadhali jaribu tena."
+          : "Incorrect PIN! Please try again.";
       setPinError(errMsg);
-      notifyCenter("Hitilafu ya PIN", errMsg, "ERROR");
     }
   };
 
@@ -285,7 +289,14 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             >
               <div className="w-7 h-7 rounded-lg bg-[#E1FFAC] border border-[#A6DF52] flex items-center justify-center font-black text-xs text-[#1F3609] overflow-hidden shrink-0">
                 {user?.avatar ? (
-                  <img src={user.avatar} alt={user.name} className="w-full h-full object-cover" />
+                  <Image
+                    src={user.avatar}
+                    alt={user.name}
+                    width={28}
+                    height={28}
+                    unoptimized
+                    className="w-full h-full object-cover"
+                  />
                 ) : user?.name ? (
                   user.name.charAt(0).toUpperCase()
                 ) : (
@@ -353,15 +364,11 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                               key={emp.id}
                               onClick={() => {
                                 setIsProfileOpen(false);
-                                if (isTargetBoss && !isOwner) {
-                                  // Require Boss PIN when switching from Seller -> Owner!
+                                if (!isActive) {
                                   setPendingBossEmpId(emp.id);
                                   setPinInput("");
                                   setPinError("");
-                                  return;
                                 }
-                                switchEmployeeAccount(emp.id);
-                                onNavigate(isTargetBoss ? "dashboard" : "sales");
                               }}
                               className={`w-full flex items-center justify-between px-2 py-1.5 rounded-lg text-[11px] transition cursor-pointer ${
                                 isActive

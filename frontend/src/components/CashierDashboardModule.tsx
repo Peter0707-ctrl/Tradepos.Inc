@@ -1,23 +1,20 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import Image from "next/image";
 import { useApp } from "@/context/AppContext";
 import {
-  ShoppingBag,
   DollarSign,
   Layers,
   Users,
-  TrendingUp,
   Receipt,
   ArrowUpRight,
   CheckCircle2,
-  Clock,
   Send,
-  CreditCard,
   Smartphone,
   ChevronRight,
   Plus,
-  User
+  User,
 } from "lucide-react";
 
 interface CashierDashboardModuleProps {
@@ -52,14 +49,20 @@ export const CashierDashboardModule: React.FC<CashierDashboardModuleProps> = ({ 
   };
 
   const fullGreeting = getGreeting();
-  const [typedText, setTypedText] = useState("");
+  const [typedState, setTypedState] = useState<{ text: string; target: string }>({
+    text: "",
+    target: fullGreeting,
+  });
+  const typedText = typedState.target === fullGreeting ? typedState.text : "";
 
   useEffect(() => {
     let index = 0;
-    setTypedText("");
     const interval = setInterval(() => {
       index++;
-      setTypedText(fullGreeting.slice(0, index));
+      setTypedState({
+        text: fullGreeting.slice(0, index),
+        target: fullGreeting,
+      });
       if (index >= fullGreeting.length) {
         clearInterval(interval);
       }
@@ -110,7 +113,14 @@ export const CashierDashboardModule: React.FC<CashierDashboardModuleProps> = ({ 
             title={language === "sw" ? "Wasifu & Picha Yangu" : "My Profile & Picture"}
           >
             {user?.avatar ? (
-              <img src={user.avatar} alt={user.name} className="w-full h-full object-cover" />
+              <Image
+                src={user.avatar}
+                alt={user.name}
+                width={48}
+                height={48}
+                unoptimized
+                className="w-full h-full object-cover"
+              />
             ) : (
               <span className="text-base font-black text-[#193008] uppercase">
                 {user?.name ? user.name.charAt(0) : "M"}
@@ -314,7 +324,14 @@ export const CashierDashboardModule: React.FC<CashierDashboardModuleProps> = ({ 
           >
             <div className="w-7 h-7 rounded-lg bg-[#eef5e7] text-[#294215] flex items-center justify-center mb-2 group-hover:scale-105 transition overflow-hidden">
               {user?.avatar ? (
-                <img src={user.avatar} alt="Profile" className="w-full h-full object-cover" />
+                <Image
+                  src={user.avatar}
+                  alt="Profile"
+                  width={28}
+                  height={28}
+                  unoptimized
+                  className="w-full h-full object-cover"
+                />
               ) : (
                 <User className="w-4 h-4" />
               )}

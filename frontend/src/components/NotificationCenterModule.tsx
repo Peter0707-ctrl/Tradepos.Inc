@@ -3,14 +3,9 @@
 import React from "react";
 import { useApp } from "@/context/AppContext";
 import {
-  Bell,
-  CheckCircle2,
   AlertTriangle,
   CreditCard,
   ShoppingBag,
-  Package,
-  Calendar,
-  Trash2
 } from "lucide-react";
 
 interface NotificationCenterModuleProps {
@@ -97,7 +92,9 @@ export const NotificationCenterModule: React.FC<NotificationCenterModuleProps> =
                 <div className="flex items-center gap-2">
                   <h4 className="font-black text-xs text-[#162709]">{n.title}</h4>
                   {!n.read && (
-                    <span className="w-2 h-2 rounded-full bg-[#5CA812]" />
+                    <span className="px-1.5 py-0.5 rounded-md bg-[#E1FFAC] text-[#172709] text-[10px] font-black uppercase">
+                      {language === "sw" ? "Mpya" : "New"}
+                    </span>
                   )}
                 </div>
                 <p className="text-xs text-[#4F6542] mt-1 leading-relaxed">{n.message}</p>

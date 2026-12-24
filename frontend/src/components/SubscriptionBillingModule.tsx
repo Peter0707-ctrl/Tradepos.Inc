@@ -1,23 +1,14 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { useApp } from "@/context/AppContext";
+import { getEatDateStr } from "@/lib/timezone";
 import {
-  CreditCard,
   CheckCircle2,
   AlertTriangle,
-  Clock,
-  Shield,
-  Zap,
-  ArrowRight,
   RefreshCw,
-  Sliders,
-  Building2,
-  Server,
-  BookOpen,
   Receipt,
   Printer,
-  Check,
   X,
   Smartphone,
   Lock,
@@ -72,7 +63,6 @@ export const SubscriptionBillingModule: React.FC = () => {
     (business?.subscriptionPlan as PlanType) || "PROFESSIONAL"
   );
   const [billingCycle, setBillingCycle] = useState<BillingCycle>(1);
-  const [showCustomConfig, setShowCustomConfig] = useState(false);
   const [paymentMethodMode, setPaymentMethodMode] = useState<"mobile" | "lipa_namba">("mobile");
 
   // Custom Plan Configurator state
@@ -88,7 +78,7 @@ export const SubscriptionBillingModule: React.FC = () => {
   const [selectedCarrier, setSelectedCarrier] = useState<MobileCarrier>(() =>
     detectCarrier(business?.phone || "0754123456")
   );
-  const [payerEmail, setPayerEmail] = useState(business?.email || "billing@tradepos.co.tz");
+  const [payerEmail] = useState(business?.email || "support@crestpos.business");
   const [lipaReferenceCode, setLipaReferenceCode] = useState("");
 
   const handlePhoneChange = (val: string) => {
@@ -100,11 +90,32 @@ export const SubscriptionBillingModule: React.FC = () => {
   // Processing & Receipt
   const [isProcessing, setIsProcessing] = useState(false);
   const [activeReceipt, setActiveReceipt] = useState<InvoiceRecord | null>(null);
-  const [pesapalSimulationStep, setPesapalSimulationStep] = useState<"idle" | "awaiting_pin" | "unverified">("idle");
+  const [gatewayStep, setGatewayStep] = useState<"idle" | "awaiting_pin" | "unverified" | "pending_manual">("idle");
   const [errorMessage, setErrorMessage] = useState("");
   const [currentTrackingId, setCurrentTrackingId] = useState("");
-  const [pesapalNotice, setPesapalNotice] = useState("");
+  const [gatewayNotice, setGatewayNotice] = useState("");
   const [pollCountdown, setPollCountdown] = useState(25);
+  const [dbInvoices, setDbInvoices] = useState<InvoiceRecord[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/pesapal/status?list=1", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { payments?: InvoiceRecord[] } | null) => {
+        if (active && data && Array.isArray(data.payments)) {
+          setDbInvoices(
+            data.payments.map((p) => ({
+              ...p,
+              taxVat: Math.round((Number(p.amount) || 0) * (18 / 118)),
+            }))
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [business?.subscriptionStatus, business?.subscriptionPlan]);
 
   // Price calculations
   const calculatePlanMonthlyBase = (plan: PlanType): number => {
@@ -146,59 +157,57 @@ export const SubscriptionBillingModule: React.FC = () => {
   const finalTotal = calculateTotal(selectedPlan, billingCycle);
   const vatAmount = Math.round(finalTotal * (18 / 118));
 
-  // Expiry calculation
-  const getExpiryDaysRemaining = (): number => {
-    if (!business?.subscriptionExpiry) return 30;
-    const diff = new Date(business.subscriptionExpiry).getTime() - Date.now();
-    return Math.max(0, Math.ceil(diff / (1000 * 60 * 60 * 24)));
-  };
+  // Payment History (PostgreSQL records + verified audit logs)
+  const paymentHistory: InvoiceRecord[] =
+    dbInvoices.length > 0
+      ? dbInvoices
+      : auditLogs
+          .filter((log) => log.action === "SUBSCRIPTION_RENEWED" || log.action === "BUSINESS_REGISTERED")
+          .map((log, idx) => {
+            const matchInvoice = log.details.match(/INV-[\w-]+/);
+            const matchAmt = log.details.match(/TZS\s*([\d,]+)/);
+            const invoiceNumber = matchInvoice
+              ? matchInvoice[0]
+              : `INV-${getEatDateStr(0).slice(0, 4)}-${100000 + idx}`;
+            const parsedAmount = matchAmt ? parseInt(matchAmt[1].replace(/,/g, ""), 10) : 50000;
+            const isCustom = log.details.includes("CUSTOM");
+            const isBusiness = log.details.includes("BUSINESS");
+            const isStarter = log.details.includes("STARTER");
+            const planName: PlanType = isCustom
+              ? "CUSTOM"
+              : isBusiness
+              ? "BUSINESS"
+              : isStarter
+              ? "STARTER"
+              : "PROFESSIONAL";
 
-  // Payment History
-  const paymentHistory: InvoiceRecord[] = auditLogs
-    .filter((log) => log.action === "SUBSCRIPTION_RENEWED" || log.action === "BUSINESS_REGISTERED")
-    .map((log, idx) => {
-      const matchInvoice = log.details.match(/INV-[\w-]+/);
-      const matchAmt = log.details.match(/TZS\s*([\d,]+)/);
-      const invoiceNumber = matchInvoice ? matchInvoice[0] : `INV-${new Date().getFullYear()}-${100000 + idx}`;
-      const parsedAmount = matchAmt ? parseInt(matchAmt[1].replace(/,/g, ""), 10) : 50000;
-      const isCustom = log.details.includes("CUSTOM");
-      const isBusiness = log.details.includes("BUSINESS");
-      const isStarter = log.details.includes("STARTER");
-      const planName: PlanType = isCustom
-        ? "CUSTOM"
-        : isBusiness
-        ? "BUSINESS"
-        : isStarter
-        ? "STARTER"
-        : "PROFESSIONAL";
-
-      return {
-        invoice: invoiceNumber,
-        date: log.timestamp.split(" ")[0] || new Date().toISOString().split("T")[0],
-        plan: planName,
-        durationMonths: 1,
-        amount: isNaN(parsedAmount) ? 50000 : parsedAmount,
-        paymentMethod: log.details.includes("LIPA") ? "Lipa Namba" : "Pesapal Mobile Money",
-        status: "PAID",
-        taxVat: Math.round(parsedAmount * (18 / 118)),
-      };
-    });
+            return {
+              invoice: invoiceNumber,
+              date: log.timestamp.split("T")[0]?.split(" ")[0] || getEatDateStr(0),
+              plan: planName,
+              durationMonths: 1,
+              amount: isNaN(parsedAmount) ? 50000 : parsedAmount,
+              paymentMethod: log.details.includes("LIPA") ? "Lipa Namba" : "Approved Payment Channel",
+              status: "PAID" as const,
+              taxVat: Math.round((isNaN(parsedAmount) ? 50000 : parsedAmount) * (18 / 118)),
+            };
+          });
 
   const handleOpenCheckout = (planToSelect: PlanType) => {
     setSelectedPlan(planToSelect);
     setErrorMessage("");
-    setPesapalNotice("");
+    setGatewayNotice("");
     setCurrentTrackingId("");
     setPollCountdown(25);
-    setPesapalSimulationStep("idle");
+    setGatewayStep("idle");
     setSelectedCarrier(detectCarrier(payerPhone));
     setIsCheckoutOpen(true);
   };
 
-  const handleInitiatePesapalPayment = async () => {
+  const handleInitiateGatewayPayment = async () => {
     setIsProcessing(true);
     setErrorMessage("");
-    setPesapalNotice("");
+    setGatewayNotice("");
 
     try {
       const res = await fetch("/api/pesapal/checkout", {
@@ -207,78 +216,56 @@ export const SubscriptionBillingModule: React.FC = () => {
         body: JSON.stringify({
           plan: selectedPlan,
           durationMonths: billingCycle,
-          amount: finalTotal,
           currency: "TZS",
           customerName: business?.name || "TradePOS Merchant",
           customerPhone: payerPhone,
           customerEmail: payerEmail,
-          customDetails: selectedPlan === "CUSTOM" || selectedPlan === "ENTERPRISE" ? customConfig : undefined,
+          customDetails:
+            selectedPlan === "CUSTOM" || selectedPlan === "ENTERPRISE"
+              ? customConfig
+              : undefined,
         }),
       });
 
-      const data = await res.json();
+      const data = (await res.json()) as {
+        error?: string;
+        orderTrackingId?: string;
+        redirectUrl?: string;
+      };
 
       if (!res.ok) {
-        throw new Error(data.error || (isSw ? "Hitilafu kwenye lango la malipo" : "Payment gateway error"));
+        throw new Error(
+          data.error ||
+            (isSw ? "Hitilafu kwenye njia ya malipo" : "Payment channel unavailable")
+        );
       }
 
       if (data.orderTrackingId) {
         setCurrentTrackingId(data.orderTrackingId);
       }
-      if (data.pesapalNotice) {
-        setPesapalNotice(data.pesapalNotice);
-      } else {
-        setPesapalNotice("");
-      }
 
       setPollCountdown(25);
-      setPesapalSimulationStep("awaiting_pin");
+      setGatewayStep("awaiting_pin");
       setIsProcessing(false);
 
       if (data.redirectUrl) {
-        window.open(data.redirectUrl, "_blank");
+        window.open(data.redirectUrl, "_blank", "noopener,noreferrer");
       }
-    } catch (err: any) {
-      console.error(err);
-      setErrorMessage(err.message || (isSw ? "Hitilafu wakati wa kuanzisha malipo" : "Error starting payment"));
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "";
+      setErrorMessage(
+        msg ||
+          (isSw ? "Hitilafu wakati wa kuanzisha malipo" : "Error starting payment")
+      );
       setIsProcessing(false);
     }
   };
 
-  const handleRecheckStatus = async () => {
-    if (!currentTrackingId) return;
-    setIsProcessing(true);
-    setErrorMessage("");
+  const handleConfirmSuccessfulPayment = useCallback(
+    (methodName: string, refCode?: string) => {
+      setIsProcessing(true);
+      const invoiceNum = refCode || `INV-${getEatDateStr(0).replace(/-/g, "")}`;
 
-    try {
-      const res = await fetch(`/api/pesapal/status?orderTrackingId=${currentTrackingId}`);
-      const statusData = await res.json();
-
-      if (statusData.completed) {
-        handleConfirmSuccessfulPayment(
-          statusData.paymentMethod || `Pesapal (${selectedCarrier.toUpperCase()})`,
-          statusData.confirmationCode || currentTrackingId
-        );
-      } else {
-        setErrorMessage(
-          isSw
-            ? "Lango la Pesapal bado halijathibitisha makato ya pesa kwenye mtandao. Tafadhali subiri kidogo au weka namba ya SMS hapa chini."
-            : "Payment has not yet been verified by Pesapal gateway. Please check your phone or enter SMS reference code below."
-        );
-      }
-    } catch (e: any) {
-      console.error(e);
-      setErrorMessage(e.message || (isSw ? "Hitilafu wakati wa kukagua hali ya malipo" : "Error verifying payment"));
-    } finally {
-      setIsProcessing(false);
-    }
-  };
-
-  const handleConfirmSuccessfulPayment = (methodName: string, refCode?: string) => {
-    setIsProcessing(true);
-    const invoiceNum = refCode || `INV-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
-
-    setTimeout(() => {
       renewSubscription({
         planName: selectedPlan,
         durationMonths: billingCycle,
@@ -289,7 +276,7 @@ export const SubscriptionBillingModule: React.FC = () => {
 
       const receiptRecord: InvoiceRecord = {
         invoice: invoiceNum,
-        date: new Date().toISOString().split("T")[0],
+        date: getEatDateStr(0),
         plan: selectedPlan,
         durationMonths: billingCycle,
         amount: finalTotal,
@@ -303,45 +290,87 @@ export const SubscriptionBillingModule: React.FC = () => {
       setActiveReceipt(receiptRecord);
       setIsProcessing(false);
       setIsCheckoutOpen(false);
-      setPesapalSimulationStep("idle");
-    }, 700);
+      setGatewayStep("idle");
+    },
+    [billingCycle, finalTotal, payerEmail, payerPhone, renewSubscription, selectedPlan, vatAmount]
+  );
+
+  const handleRecheckStatus = async () => {
+    if (!currentTrackingId) return;
+    setIsProcessing(true);
+    setErrorMessage("");
+
+    try {
+      const res = await fetch(
+        `/api/pesapal/status?orderTrackingId=${encodeURIComponent(currentTrackingId)}`
+      );
+      const statusData = (await res.json()) as {
+        completed?: boolean;
+        paymentMethod?: string;
+        confirmationCode?: string;
+        error?: string;
+      };
+
+      if (statusData.completed) {
+        handleConfirmSuccessfulPayment(
+          statusData.paymentMethod || `Approved Channel (${selectedCarrier.toUpperCase()})`,
+          statusData.confirmationCode || currentTrackingId
+        );
+      } else {
+        setErrorMessage(
+          isSw
+            ? "Njia ya malipo bado haijathibitisha makato kutoka kwenye mtandao wako. Subiri kidogo au tuma kumbukumbu ya SMS kwa uhakiki."
+            : "Payment has not been verified yet. Please wait a moment or submit SMS reference for verification."
+        );
+      }
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : "";
+      setErrorMessage(
+        msg ||
+          (isSw ? "Hitilafu wakati wa kukagua hali ya malipo" : "Error verifying payment")
+      );
+    } finally {
+      setIsProcessing(false);
+    }
   };
 
-  // Automated Poller & Verification Effect (Strict check with Pesapal - NEVER auto-approves unpaid orders)
   useEffect(() => {
-    if (pesapalSimulationStep !== "awaiting_pin") return;
+    if (gatewayStep !== "awaiting_pin") return;
 
     let isActive = true;
 
     const timer = setInterval(async () => {
-      // Query Pesapal live status if we have an order tracking ID
       if (currentTrackingId) {
         try {
-          const res = await fetch(`/api/pesapal/status?orderTrackingId=${currentTrackingId}`);
-          const statusData = await res.json();
+          const res = await fetch(
+            `/api/pesapal/status?orderTrackingId=${encodeURIComponent(currentTrackingId)}`
+          );
+          const statusData = (await res.json()) as {
+            completed?: boolean;
+            paymentMethod?: string;
+            confirmationCode?: string;
+          };
 
           if (statusData.completed) {
             clearInterval(timer);
             if (isActive) {
               handleConfirmSuccessfulPayment(
-                statusData.paymentMethod || `Pesapal (${selectedCarrier.toUpperCase()})`,
+                statusData.paymentMethod || `Approved Channel (${selectedCarrier.toUpperCase()})`,
                 statusData.confirmationCode || currentTrackingId
               );
             }
             return;
           }
-        } catch (e) {
-          console.error("Poller status check error:", e);
+        } catch {
+          // Wait for next poll tick
         }
       }
 
       setPollCountdown((prev) => {
         if (prev <= 1) {
           clearInterval(timer);
-          // Countdown finished and gateway has NOT confirmed completion
-          // Transition to unverified state - DO NOT AUTO-APPROVE!
           if (isActive) {
-            setPesapalSimulationStep("unverified");
+            setGatewayStep("unverified");
           }
           return 0;
         }
@@ -353,31 +382,63 @@ export const SubscriptionBillingModule: React.FC = () => {
       isActive = false;
       clearInterval(timer);
     };
-  }, [
-    pesapalSimulationStep,
-    currentTrackingId,
-    selectedCarrier,
-    billingCycle,
-    selectedPlan,
-    finalTotal,
-    vatAmount,
-  ]);
+  }, [gatewayStep, currentTrackingId, selectedCarrier, handleConfirmSuccessfulPayment]);
 
-  const handleVerifyLipaCode = () => {
-    if (!lipaReferenceCode.trim() || lipaReferenceCode.trim().length < 6) {
+  const handleVerifyLipaCode = async () => {
+    const cleanCode = lipaReferenceCode.trim().toUpperCase();
+    if (cleanCode.length < 6) {
       setErrorMessage(
         isSw
-          ? "Tafadhali weka nambari sahihi ya uthibitisho wa SMS (Mfano: 9KT842...)"
-          : "Please enter a valid SMS confirmation transaction code (e.g. 9KT842...)"
+          ? "Tafadhali weka nambari sahihi ya uthibitisho wa SMS (herufi au tarakimu 6+)."
+          : "Please enter a valid SMS transaction reference code (6+ characters)."
       );
       return;
     }
-    handleConfirmSuccessfulPayment("Lipa Namba Till (5542109)", lipaReferenceCode.trim().toUpperCase());
+    setIsProcessing(true);
+    setErrorMessage("");
+    try {
+      const res = await fetch("/api/pesapal/checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "lipa_namba_manual",
+          manualReference: cleanCode,
+          plan: selectedPlan,
+          durationMonths: billingCycle,
+          customerName: business?.name || "Merchant",
+          customerPhone: payerPhone,
+          customerEmail: payerEmail,
+          customDetails:
+            selectedPlan === "CUSTOM" || selectedPlan === "ENTERPRISE"
+              ? customConfig
+              : undefined,
+        }),
+      });
+      const data = (await res.json()) as {
+        success?: boolean;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.success) {
+        setErrorMessage(data.error || "Imeshindikana kutuma kumbukumbu kwa uhakiki.");
+        return;
+      }
+      setGatewayNotice(
+        data.message ||
+          (isSw
+            ? "Ombi la uhakiki limepokelewa. Leseni itawashwa mara tu muamala utakapothibitishwa."
+            : "Verification request submitted. License activates once confirmed.")
+      );
+      setGatewayStep("pending_manual");
+      setLipaReferenceCode("");
+    } catch {
+      setErrorMessage("Hitilafu ya mtandao wakati wa kutuma kumbukumbu.");
+    } finally {
+      setIsProcessing(false);
+    }
   };
 
   const currentPlan = (business?.subscriptionPlan as PlanType) || "PROFESSIONAL";
-  const currentExpiry = business?.subscriptionExpiry || new Date(Date.now() + 30 * 86400000).toISOString().split("T")[0];
-  const daysLeft = getExpiryDaysRemaining();
 
   const formatCycleText = (cycle: BillingCycle) => {
     if (cycle === 1) return isSw ? "Mwezi 1 (Siku 30)" : "Monthly (30 Days)";
@@ -761,8 +822,8 @@ export const SubscriptionBillingModule: React.FC = () => {
             </h4>
             <p className="text-xs text-slate-500">
               {isSw
-                ? "Orodha kamili ya malipo yaliyothibitishwa kupitia Pesapal au Lipa Namba."
-                : "Official ledger of verified payments via Pesapal gateway or Lipa Namba."}
+                ? "Orodha kamili ya malipo yaliyohakikiwa kupitia njia rasmi za malipo au Lipa Namba."
+                : "Official ledger of verified payments via approved payment channels or Lipa Namba."}
             </p>
           </div>
         </div>
@@ -839,7 +900,7 @@ export const SubscriptionBillingModule: React.FC = () => {
               <button
                 onClick={() => {
                   setIsCheckoutOpen(false);
-                  setPesapalSimulationStep("idle");
+                  setGatewayStep("idle");
                 }}
                 className="p-2 rounded-full hover:bg-black/5 text-[#4A643B] hover:text-[#182C08] transition"
               >
@@ -985,11 +1046,11 @@ export const SubscriptionBillingModule: React.FC = () => {
               </div>
 
               {/* SUBMIT BUTTON */}
-              {pesapalSimulationStep === "idle" ? (
+              {gatewayStep === "idle" ? (
                 <div>
                   <button
                     type="button"
-                    onClick={handleInitiatePesapalPayment}
+                    onClick={handleInitiateGatewayPayment}
                     disabled={isProcessing}
                     className="w-full py-4 rounded-2xl bg-[#233C0D] hover:bg-[#182C08] text-white text-xs font-black tracking-wider uppercase shadow-md transition flex items-center justify-center gap-2 border-0"
                   >
@@ -1001,8 +1062,8 @@ export const SubscriptionBillingModule: React.FC = () => {
                     <span>
                       {isProcessing
                         ? isSw
-                          ? "Inaunganisha na Pesapal..."
-                          : "Connecting to Pesapal Gateway..."
+                          ? "Inaunganisha na njia ya malipo..."
+                          : "Connecting to payment channel..."
                         : isSw
                         ? "LIPA SASA KWA SIMU (TUMA MAOMBI YA PIN)"
                         : "PAY NOW VIA MOBILE (SEND PIN REQUEST)"}
@@ -1055,7 +1116,31 @@ export const SubscriptionBillingModule: React.FC = () => {
                     </div>
                   )}
                 </div>
-              ) : pesapalSimulationStep === "awaiting_pin" ? (
+              ) : gatewayStep === "pending_manual" ? (
+                <div className="py-5 text-center space-y-4">
+                  <div className="inline-flex p-3.5 rounded-full bg-[#E1FFAC] text-[#1E370A]">
+                    <CheckCircle2 className="w-6 h-6 text-[#233C0D]" />
+                  </div>
+                  <div>
+                    <h4 className="text-base font-black text-[#152709]">
+                      {isSw ? "Ombi la Uhakiki Limepokelewa" : "Submitted for Verification"}
+                    </h4>
+                    <p className="text-xs text-[#4F6742] mt-1.5 leading-relaxed font-medium">
+                      {gatewayNotice}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsCheckoutOpen(false);
+                      setGatewayStep("idle");
+                    }}
+                    className="w-full py-3 rounded-2xl bg-[#233C0D] text-white text-xs font-black uppercase"
+                  >
+                    {isSw ? "Sawa, Funga" : "Close"}
+                  </button>
+                </div>
+              ) : gatewayStep === "awaiting_pin" ? (
                 /* AUTOMATED VERIFICATION (FRAMELESS) */
                 <div className="py-4 text-center space-y-4">
                   <div className="inline-flex p-3.5 rounded-full bg-[#E1FFAC] text-[#1E370A] ring-4 ring-[#E1FFAC]/40">
@@ -1076,7 +1161,7 @@ export const SubscriptionBillingModule: React.FC = () => {
                   {/* Progress Indicator */}
                   <div className="space-y-1.5 pt-1">
                     <div className="flex items-center justify-between text-[11px] font-bold text-[#3E6517] px-1">
-                      <span>{isSw ? "Inasubiri uthibitisho halisi kutoka Pesapal..." : "Awaiting verified confirmation from Pesapal..."}</span>
+                      <span>{isSw ? "Inasubiri uthibitisho rasmi wa malipo..." : "Awaiting official payment confirmation..."}</span>
                       <span>{pollCountdown}s</span>
                     </div>
                     <div className="w-full h-2.5 bg-[#E8F3DD] rounded-full overflow-hidden">
@@ -1123,7 +1208,7 @@ export const SubscriptionBillingModule: React.FC = () => {
                       ) : (
                         <RefreshCw className="w-4 h-4" />
                       )}
-                      <span>{isSw ? "Kagua Tena na Pesapal Sasa" : "Re-Check with Pesapal Now"}</span>
+                      <span>{isSw ? "Kagua Tena Hali ya Malipo Sasa" : "Re-Check Payment Status Now"}</span>
                     </button>
 
                     <div className="p-4 rounded-2xl bg-[#E8F3DD] text-left space-y-2 border-0 mt-2">
@@ -1157,7 +1242,7 @@ export const SubscriptionBillingModule: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => {
-                        setPesapalSimulationStep("idle");
+                        setGatewayStep("idle");
                         setErrorMessage("");
                       }}
                       className="text-xs font-bold text-[#556D48] hover:text-[#233C0D] pt-1"
@@ -1218,7 +1303,7 @@ export const SubscriptionBillingModule: React.FC = () => {
                   {isSw ? "RISITI YA MALIPO YA LESENI" : "OFFICIAL SUBSCRIPTION INVOICE"}
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  TIN: 142-990-821 | VRN: 40-029182-K | Dar es Salaam, Tanzania
+                  Dar es Salaam, Tanzania • Email: {business?.email || "support@crestpos.business"}
                 </p>
                 <p className="text-[11px] text-slate-500">Support: +255 779 304 500 | support@crestpos.business</p>
               </div>

@@ -1,20 +1,40 @@
-import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from "crypto";
+import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "crypto";
 
 const VAULT_PREFIX = "ENC:v1:";
 const VAULT_SALT = "tradepos-zk-vault-v1-hkdf-salt-2026";
 const VAULT_INFO = "tradepos-aes-256-gcm-envelope-key";
 
-function getRuntimeKdfMaterial(): string {
-  return (
-    process.env.TRADEPOS_VAULT_MASTER_KEY ||
-    process.env.VAULT_MASTER_KEY ||
-    createHmac("sha256", VAULT_SALT).update("tradepos-zk-runtime-kdf-v2").digest("hex")
-  );
+const globalForVault = globalThis as unknown as {
+  __tradeposEphemeralVaultKey?: string;
+};
+
+function getRuntimeKdfMaterial(): string | null {
+  const configured =
+    process.env.TRADEPOS_VAULT_MASTER_KEY?.trim() ||
+    process.env.VAULT_MASTER_KEY?.trim() ||
+    process.env.SESSION_SECRET?.trim();
+
+  if (configured && configured.length >= 16) {
+    return configured;
+  }
+
+  // Fail closed in production runtime when no secret key is configured
+  if (
+    process.env.NODE_ENV === "production" &&
+    process.env.NEXT_PHASE !== "phase-production-build"
+  ) {
+    return null;
+  }
+
+  if (!globalForVault.__tradeposEphemeralVaultKey) {
+    globalForVault.__tradeposEphemeralVaultKey = randomBytes(32).toString("hex");
+  }
+  return globalForVault.__tradeposEphemeralVaultKey;
 }
 
 function deriveVaultKey(passphrase?: string): Buffer | null {
-  const master = (passphrase || getRuntimeKdfMaterial()).trim();
-  if (master.length < 8) return null;
+  const master = (passphrase || getRuntimeKdfMaterial() || "").trim();
+  if (master.length < 16) return null;
   const derived = hkdfSync(
     "sha256",
     Buffer.from(master, "utf-8"),
@@ -27,7 +47,7 @@ function deriveVaultKey(passphrase?: string): Buffer | null {
 
 export function encryptSecretEnvelope(plaintext: string, passphrase?: string): string {
   const key = deriveVaultKey(passphrase);
-  if (!key) throw new Error("Invalid vault key");
+  if (!key) throw new Error("Vault master key is not configured.");
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
   const encrypted = Buffer.concat([cipher.update(plaintext, "utf-8"), cipher.final()]);

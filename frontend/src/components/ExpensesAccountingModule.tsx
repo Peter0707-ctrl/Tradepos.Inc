@@ -10,13 +10,10 @@ import {
   Calendar,
   ChevronLeft,
   ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
 } from "lucide-react";
 
 const SWAHILI_DAYS_SHORT = ["Jumapili", "Jumatatu", "Jumanne", "Jumatano", "Alhamisi", "Ijumaa", "Jumamosi"];
 const ENGLISH_DAYS_SHORT = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const SWAHILI_MONTHS_SHORT = ["Jan", "Feb", "Mac", "Apr", "Mei", "Jun", "Jul", "Ago", "Sep", "Okt", "Nov", "Des"];
 const SWAHILI_MONTHS_FULL = [
   "Januari",
   "Februari",
@@ -96,8 +93,6 @@ export const ExpensesAccountingModule: React.FC = () => {
   const [paymentMethod, setPaymentMethod] = useState<"CASH" | "MPESA">("CASH");
   const [notes, setNotes] = useState("");
 
-  const isOwner = !user || user.role === "OWNER" || user.role === "SUPER_ADMIN";
-
   const getExpensesTotalForDate = (dateStr: string) => {
     return expenses
       .filter((e) => (e.date || "").split("T")[0] === dateStr)
@@ -117,14 +112,6 @@ export const ExpensesAccountingModule: React.FC = () => {
     }
   };
 
-  const handleShiftCalendarStrip = (deltaDays: number) => {
-    const newStripEnd = addDaysToDateStr(stripEndDate, deltaDays);
-    setStripEndDate(newStripEnd);
-    const newSelected = addDaysToDateStr(selectedDate, deltaDays);
-    setSelectedDate(newSelected);
-    setViewMonthDate(newSelected);
-  };
-
   const handleSelectCalendarDate = (dateStr: string) => {
     setSelectedDate(dateStr);
     setViewMonthDate(dateStr);
@@ -135,22 +122,6 @@ export const ExpensesAccountingModule: React.FC = () => {
       setStripEndDate(dateStr);
     }
   };
-
-  const calendarStripDays = Array.from({ length: 7 }, (_, idx) => {
-    const offset = 6 - idx;
-    const dStr = addDaysToDateStr(stripEndDate, -offset);
-    const dObj = parseDateParts(dStr);
-    return {
-      dateStr: dStr,
-      dayName: SWAHILI_DAYS_SHORT[dObj.getDay()],
-      dayNumber: dObj.getDate(),
-      monthShort: SWAHILI_MONTHS_SHORT[dObj.getMonth()],
-      isToday: dStr === todayStr,
-      isYesterday: dStr === yesterdayStr,
-      isSelected: dStr === selectedDate,
-      totalExpenses: getExpensesTotalForDate(dStr),
-    };
-  });
 
   const monthDateObj = parseDateParts(viewMonthDate);
   const viewYear = monthDateObj.getFullYear();

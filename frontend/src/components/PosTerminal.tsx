@@ -8,26 +8,17 @@ import {
   Trash2,
   Plus,
   Minus,
-  CreditCard,
-  DollarSign,
-  Smartphone,
-  PauseCircle,
-  RotateCcw,
   Printer,
   CheckCircle2,
-  UserPlus,
   Calculator,
   Banknote,
   MessageCircle,
-  ArrowRight,
   ShoppingBag,
-  Delete,
-  Check
 } from "lucide-react";
-import { Product, CartItem } from "@/types";
+import { Product, CartItem, Sale } from "@/types";
 
 export const PosTerminal: React.FC = () => {
-  const { products, processSale, customers, t, language } = useApp();
+  const { products, processSale, customers, currentBranch, business, user, notifyCenter, t, language } = useApp();
   
   // Mode switcher: "quick_cash" (Njia A - Calculator) vs "catalog" (Full Product Catalog)
   const [posMode, setPosMode] = useState<"quick_cash" | "catalog">("quick_cash");
@@ -47,7 +38,7 @@ export const PosTerminal: React.FC = () => {
     "CASH" | "MPESA" | "AIRTEL_MONEY" | "MIXX" | "HALOPESA" | "CARD" | "CREDIT"
   >("CASH");
   const [amountPaidInput, setAmountPaidInput] = useState<string>("");
-  const [completedSale, setCompletedSale] = useState<any | null>(null);
+  const [completedSale, setCompletedSale] = useState<Sale | null>(null);
 
   // Extract categories
   const categories = ["All", ...Array.from(new Set(products.map((p) => p.category)))];
@@ -94,13 +85,17 @@ export const PosTerminal: React.FC = () => {
 
   const handleCompleteQuickCashSale = () => {
     if (quickTotal <= 0) {
-      alert("Tafadhali weka kiasi cha mauzo kwanza!");
+      notifyCenter(
+        language === "sw" ? "Weka Kiasi" : "Enter Amount",
+        language === "sw" ? "Tafadhali weka kiasi cha mauzo kwanza!" : "Please enter sale amount first!",
+        "WARNING"
+      );
       return;
     }
 
     const paid = parsedQuickTendered > 0 ? parsedQuickTendered : quickTotal;
     const sale = processSale({
-      branchId: "br-01",
+      branchId: currentBranch?.id || business?.branches[0]?.id || "",
       items: [
         {
           productId: "quick-cash-sale",
@@ -119,7 +114,7 @@ export const PosTerminal: React.FC = () => {
       paymentMethod: "CASH",
       customerName: selectedCustomer !== "Walk-in Customer" ? selectedCustomer : "Mteja wa Dukani",
       customerPhone: customerPhone || undefined,
-      cashierName: "Baraka Mushi",
+      cashierName: user?.name || "Cashier",
       status: "COMPLETED",
     });
 
@@ -177,10 +172,6 @@ export const PosTerminal: React.FC = () => {
     );
   };
 
-  const removeFromCart = (productId: string) => {
-    setCart((prev) => prev.filter((item) => item.product.id !== productId));
-  };
-
   const clearCart = () => setCart([]);
 
   // Subtotal calculations
@@ -189,7 +180,7 @@ export const PosTerminal: React.FC = () => {
     0
   );
   const discountTotal = cart.reduce((acc, item) => acc + item.discount, 0);
-  const taxTotal = 0; // standard inclusive VAT
+  const taxTotal = 0;
   const total = Math.max(0, subtotal - discountTotal + taxTotal);
 
   const parsedPaid = parseFloat(amountPaidInput) || (paymentMethod === "CREDIT" ? 0 : total);
@@ -200,7 +191,7 @@ export const PosTerminal: React.FC = () => {
     if (cart.length === 0) return;
 
     const sale = processSale({
-      branchId: "br-01",
+      branchId: currentBranch?.id || business?.branches[0]?.id || "",
       items: cart.map((c) => ({
         productId: c.product.id,
         productName: c.product.name,
@@ -216,7 +207,7 @@ export const PosTerminal: React.FC = () => {
       balance: balanceRemaining,
       paymentMethod,
       customerName: selectedCustomer !== "Walk-in Customer" ? selectedCustomer : undefined,
-      cashierName: "Baraka Mushi",
+      cashierName: user?.name || "Cashier",
       status: "COMPLETED",
     });
 
@@ -732,7 +723,7 @@ export const PosTerminal: React.FC = () => {
             </div>
 
             <div className="py-4 space-y-2 text-xs border-b border-dashed border-[#ccd9be]">
-              {completedSale.items.map((it: any, idx: number) => (
+              {completedSale.items.map((it, idx) => (
                 <div key={idx} className="flex justify-between">
                   <span>{it.productName} × {it.quantity}</span>
                   <span className="font-bold">TZS {it.total.toLocaleString()}</span>

@@ -2,15 +2,11 @@
 
 import React, { useState, useEffect } from "react";
 import { useApp } from "@/context/AppContext";
+import { getEatDateStr } from "@/lib/timezone";
 import {
-  TrendingUp,
-  TrendingDown,
   AlertTriangle,
   ArrowUpRight,
-  ArrowDownRight,
   Plus,
-  Boxes,
-  ArrowDownLeft,
 } from "lucide-react";
 
 interface DashboardOverviewProps {
@@ -30,7 +26,6 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
     customers,
     onlineOrders,
     cashRegister,
-    stockMovements,
     dailyReports,
     approveDailyReport,
     activeDayLabel,
@@ -42,18 +37,9 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
 
   const validSales = sales.filter((s) => s.status !== "REFUNDED");
 
-  // Filter sales & expenses by selected timeFilter
-  const getCutoffDateStr = (daysAgo: number) => {
-    const d = new Date();
-    d.setDate(d.getDate() - daysAgo);
-    const yyyy = d.getFullYear();
-    const mm = String(d.getMonth() + 1).padStart(2, "0");
-    const dd = String(d.getDate()).padStart(2, "0");
-    return `${yyyy}-${mm}-${dd}`;
-  };
-
-  const todayStr = activeDayLabel || getCutoffDateStr(0);
-  const yesterdayStr = getCutoffDateStr(1);
+  const getCutoffDateStr = (daysAgo: number) => getEatDateStr(-daysAgo);
+  const todayStr = activeDayLabel || getEatDateStr(0);
+  const yesterdayStr = getEatDateStr(-1);
 
   const todaySalesList = validSales.filter((s) => (s.createdAt || "").startsWith(todayStr));
   const yesterdaySalesList = validSales.filter((s) => (s.createdAt || "").startsWith(yesterdayStr));
@@ -72,21 +58,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
   const lowStockProducts = products.filter((p) => p.stockQuantity <= p.minStock);
   const totalDebts = customers.reduce((acc, c) => acc + c.debtBalance, 0);
 
-  // Stock In / Stock Out metrics
-  const totalStockInQty = (stockMovements || [])
-    .filter((m) => m.type === "IN")
-    .reduce((acc, m) => acc + m.quantity, 0);
-  const totalStockInValue = (stockMovements || [])
-    .filter((m) => m.type === "IN")
-    .reduce((acc, m) => acc + m.totalValue, 0);
-  const totalStockOutQty = (stockMovements || [])
-    .filter((m) => m.type === "OUT")
-    .reduce((acc, m) => acc + m.quantity, 0);
-  const totalStockOutValue = (stockMovements || [])
-    .filter((m) => m.type === "OUT")
-    .reduce((acc, m) => acc + m.totalValue, 0);
-
-  // Real COGS calculation from actual sold products' buyingPrice
+  // Real COGS calculation from actual sold products' buyingPrice (never fabricates 70%)
   const computeCogsForSales = (salesList: typeof validSales) => {
     return Math.round(
       salesList.reduce((accSale, s) => {
@@ -97,7 +69,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
           if (matchedProd && matchedProd.buyingPrice > 0) {
             return accItem + matchedProd.buyingPrice * it.quantity;
           }
-          return accItem + it.total * 0.7;
+          return accItem;
         }, 0);
         return accSale + saleCost;
       }, 0)
@@ -126,7 +98,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
         (p) => p.id === it.productId || p.name.toLowerCase() === it.productName.toLowerCase()
       );
       const unitCost =
-        matchedProd && matchedProd.buyingPrice > 0 ? matchedProd.buyingPrice : it.price * 0.7;
+        matchedProd && matchedProd.buyingPrice > 0 ? matchedProd.buyingPrice : 0;
       const itemProfit = Math.round(it.total - unitCost * it.quantity);
 
       if (!productSalesMap[it.productName]) {
@@ -209,14 +181,20 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
   };
 
   const fullGreeting = getGreeting();
-  const [typedText, setTypedText] = useState("");
+  const [typedState, setTypedState] = useState<{ text: string; target: string }>({
+    text: "",
+    target: fullGreeting,
+  });
+  const typedText = typedState.target === fullGreeting ? typedState.text : "";
 
   useEffect(() => {
     let index = 0;
-    setTypedText("");
     const interval = setInterval(() => {
       index++;
-      setTypedText(fullGreeting.slice(0, index));
+      setTypedState({
+        text: fullGreeting.slice(0, index),
+        target: fullGreeting,
+      });
       if (index >= fullGreeting.length) {
         clearInterval(interval);
       }

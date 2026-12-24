@@ -7,12 +7,7 @@ import {
   Warehouse as WarehouseIcon,
   Plus,
   ArrowRightLeft,
-  Building,
-  Users,
-  DollarSign,
-  TrendingUp,
   MapPin,
-  CheckCircle2
 } from "lucide-react";
 
 export const MultiBranchWarehouseModule: React.FC = () => {
@@ -104,7 +99,7 @@ export const MultiBranchWarehouseModule: React.FC = () => {
       const prod = products.find(
         (p) => p.id === item.productId || p.name.toLowerCase() === item.productName.toLowerCase()
       );
-      const unitCost = prod ? prod.buyingPrice : Math.round(item.price * 0.7);
+      const unitCost = prod && prod.buyingPrice > 0 ? prod.buyingPrice : 0;
       return iAcc + (item.price - unitCost) * item.quantity;
     }, 0);
     return a + saleProfit;

@@ -1,92 +1,132 @@
-import { NextResponse } from "next/server";
-import { resolveSecret } from "@/lib/secretVault";
+import { NextRequest, NextResponse } from "next/server";
+import { getAuthenticatedSession, getClientIp } from "@/lib/auth";
+import { withTenantDb } from "@/lib/db";
+import {
+  activateVerifiedSubscription,
+  getPaymentGatewayConfig,
+  queryGatewayTransactionStatus,
+} from "@/lib/pesapal";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(request: Request) {
+export async function GET(req: NextRequest) {
   try {
-    const { searchParams } = new URL(request.url);
-    const rawTrackingId = searchParams.get("orderTrackingId");
+    const session = await getAuthenticatedSession(req);
+    if (!session || !session.effectiveTenantId) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
 
-    if (
-      !rawTrackingId ||
-      typeof rawTrackingId !== "string" ||
-      rawTrackingId.length > 100 ||
-      !/^[a-zA-Z0-9_-]+$/.test(rawTrackingId)
-    ) {
+    const tenantId = session.effectiveTenantId;
+    const listOnly = req.nextUrl.searchParams.get("list") === "1";
+
+    if (listOnly) {
+      const payments = await withTenantDb(tenantId, async (client) => {
+        const res = await client.query<{
+          id: string;
+          merchant_reference: string;
+          plan_id: string;
+          months: number;
+          amount: number;
+          payment_method: string;
+          manual_reference: string | null;
+          status: string;
+          created_at: Date;
+        }>(
+          `SELECT id, merchant_reference, plan_id, months, amount, payment_method,
+                  manual_reference, status, created_at
+           FROM subscription_payments
+           WHERE tenant_id = $1
+           ORDER BY created_at DESC LIMIT 50`,
+          [tenantId]
+        );
+        return res.rows.map((p) => ({
+          id: p.id,
+          invoice: p.merchant_reference,
+          plan: p.plan_id,
+          durationMonths: p.months,
+          amount: Number(p.amount),
+          paymentMethod: p.payment_method,
+          manualReference: p.manual_reference || undefined,
+          status: p.status,
+          date: p.created_at instanceof Date ? p.created_at.toISOString().split("T")[0] : String(p.created_at),
+        }));
+      });
+      return NextResponse.json({ success: true, payments });
+    }
+
+    const orderTrackingId = req.nextUrl.searchParams.get("orderTrackingId")?.trim();
+    if (!orderTrackingId) {
       return NextResponse.json(
-        { error: "Muundo wa orderTrackingId si sahihi (Invalid orderTrackingId format)." },
+        { error: "Namba ya ufuatiliaji wa muamala haijawekwa." },
         { status: 400 }
       );
     }
 
-    const orderTrackingId = rawTrackingId;
-    const consumerKey = resolveSecret("PESAPAL_CONSUMER_KEY");
-    const consumerSecret = resolveSecret("PESAPAL_CONSUMER_SECRET");
-    const pesapalEnv = resolveSecret("PESAPAL_ENV") || "production";
-
-    if (consumerKey && consumerSecret) {
-      const baseUrl =
-        pesapalEnv === "production"
-          ? "https://pay.pesapal.com/v3/api"
-          : "https://cybqa.pesapal.com/pesapalv3/api";
-
-      const authRes = await fetch(`${baseUrl}/Auth/RequestToken`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ consumer_key: consumerKey, consumer_secret: consumerSecret }),
-      });
-
-      if (!authRes.ok) {
-        return NextResponse.json({
-          completed: false,
-          status: "AUTH_FAILED",
-          message: "Failed to authenticate with payment gateway",
-        });
-      }
-
-      const authData = await authRes.json();
-      const token = authData.token;
-
-      const statusRes = await fetch(
-        `${baseUrl}/Transactions/GetTransactionStatus?orderTrackingId=${encodeURIComponent(orderTrackingId)}`,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            Accept: "application/json",
-          },
-        }
+    const paymentRow = await withTenantDb(tenantId, async (client) => {
+      const res = await client.query<{
+        id: string;
+        amount: number;
+        status: string;
+        payment_method: string;
+        gateway_confirmation_code: string | null;
+      }>(
+        `SELECT id, amount, status, payment_method, gateway_confirmation_code
+         FROM subscription_payments
+         WHERE order_tracking_id = $1 AND tenant_id = $2
+         LIMIT 1`,
+        [orderTrackingId, tenantId]
       );
+      return res.rows[0] || null;
+    });
 
-      if (!statusRes.ok) {
-        return NextResponse.json({
-          completed: false,
-          status: "PENDING",
-        });
-      }
+    if (!paymentRow) {
+      return NextResponse.json({ error: "Muamala haujapatikana." }, { status: 404 });
+    }
 
-      const statusData = await statusRes.json();
-      const isCompleted =
-        statusData.payment_status_description === "Completed" || statusData.status_code === 1;
-
+    if (paymentRow.status === "COMPLETED") {
       return NextResponse.json({
-        completed: isCompleted,
-        status: statusData.payment_status_description || "PENDING",
-        confirmationCode: statusData.confirmation_code || statusData.payment_account || "",
-        paymentMethod: statusData.payment_method || "Mobile Money",
-        amount: statusData.amount,
+        completed: true,
+        status: "COMPLETED",
+        paymentMethod: "Approved Payment Channel",
+        confirmationCode: paymentRow.gateway_confirmation_code || orderTrackingId,
+        amount: Number(paymentRow.amount),
+      });
+    }
+
+    const gatewayCfg = getPaymentGatewayConfig();
+    if (!gatewayCfg) {
+      return NextResponse.json({
+        completed: false,
+        status: paymentRow.status,
+      });
+    }
+
+    const gwStatus = await queryGatewayTransactionStatus(gatewayCfg, orderTrackingId);
+    const isCompleted =
+      gwStatus.statusCode === 1 && gwStatus.amount >= Number(paymentRow.amount);
+
+    if (isCompleted) {
+      await withTenantDb(tenantId, async (client) => {
+        await activateVerifiedSubscription(client, {
+          paymentId: paymentRow.id,
+          confirmationCode: gwStatus.confirmationCode || orderTrackingId,
+          gatewayStatusCode: gwStatus.statusCode,
+          paymentMethodLabel: "Approved Payment Channel",
+          ipAddress: getClientIp(req),
+        });
       });
     }
 
     return NextResponse.json({
-      completed: false,
-      status: "CONFIG_ERROR",
-      message: "Payment gateway credentials not configured",
+      completed: isCompleted,
+      status: isCompleted ? "COMPLETED" : gwStatus.statusDescription,
+      paymentMethod: "Approved Payment Channel",
+      confirmationCode: gwStatus.confirmationCode || orderTrackingId,
+      amount: Number(paymentRow.amount),
     });
   } catch {
-    console.error("[Pesapal] Status API handler error");
     return NextResponse.json(
-      { completed: false, error: "Hitilafu ya kuangalia hali ya malipo." },
+      { error: "Imeshindikana kuhakiki hali ya malipo kwa sasa." },
       { status: 500 }
     );
   }

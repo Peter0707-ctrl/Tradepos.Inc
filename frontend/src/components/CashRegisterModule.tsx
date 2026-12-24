@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { useApp } from "@/context/AppContext";
+import { getEatDateStr } from "@/lib/timezone";
 import {
   Wallet,
   Package,
@@ -48,7 +49,7 @@ export const CashRegisterModule: React.FC = () => {
   const [isSubmitModalOpen, setIsSubmitModalOpen] = useState(false);
   const [countedCashInput, setCountedCashInput] = useState("");
   const [shiftNotes, setShiftNotes] = useState("");
-  const [submitSuccessBanner, setSubmitSuccessBanner] = useState(false);
+  const [, setSubmitSuccessBanner] = useState(false);
   const [selectedReport, setSelectedReport] = useState<DailyShiftReport | null>(null);
 
   // Direct Sale Entry Form State (Tab 2: Wameuza Nini Leo — User types product name directly)
@@ -121,7 +122,7 @@ export const CashRegisterModule: React.FC = () => {
         if (matchedProd && matchedProd.buyingPrice > 0) {
           return accItem + matchedProd.buyingPrice * it.quantity;
         }
-        return accItem + it.total * 0.7;
+        return accItem;
       }, 0);
       return accSale + saleCost;
     }, 0)
@@ -135,8 +136,6 @@ export const CashRegisterModule: React.FC = () => {
     cashRegister.cashDeposits -
     cashRegister.cashExpenses -
     cashRegister.cashWithdrawals;
-
-  const variance = cashRegister.actualCash - expectedCash;
 
   // Breakdown of all Products Sold Today + Remaining Stock in Store
   const soldProductsMap: {
@@ -193,14 +192,14 @@ export const CashRegisterModule: React.FC = () => {
         barcode: "",
         category: "General",
         brand: "General",
-        buyingPrice: Math.round(unitPrice * 0.7),
+        buyingPrice: 0,
         sellingPrice: unitPrice,
         wholesalePrice: unitPrice,
         stockQuantity: Math.max(20, qty),
         minStock: 5,
         maxStock: 500,
         unit: "Pcs",
-        branchId: currentBranch?.id || "br-01",
+        branchId: currentBranch?.id || "",
       });
       if (created) {
         targetProdId = created.id;
@@ -249,7 +248,7 @@ export const CashRegisterModule: React.FC = () => {
       title: expDesc.trim(),
       description: `${expDesc.trim()} (Imerekodiwa na ${user?.name || "Mfanyakazi"})`,
       amount: amt,
-      date: new Date().toISOString().split("T")[0],
+      date: getEatDateStr(0),
       recordedBy: user?.name || "Mhudumu",
       paymentMethod: expMethod,
     });
@@ -578,7 +577,7 @@ export const CashRegisterModule: React.FC = () => {
                 <tbody className="divide-y divide-[#F1F6EB] text-[#1A2E0A]">
                   {(() => {
                     const dateSet = new Set<string>();
-                    const todayKey = new Date().toISOString().split("T")[0];
+                    const todayKey = getEatDateStr(0);
                     dateSet.add(todayKey);
                     validSales.forEach((s) => {
                       const d = (s.createdAt || "").split("T")[0];
@@ -601,7 +600,7 @@ export const CashRegisterModule: React.FC = () => {
                             if (matchedProd && matchedProd.buyingPrice > 0) {
                               return accItem + matchedProd.buyingPrice * it.quantity;
                             }
-                            return accItem + it.total * 0.7;
+                            return accItem;
                           }, 0);
                           return accSale + saleCost;
                         }, 0)
