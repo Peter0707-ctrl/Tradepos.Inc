@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedSession, getClientIp, isRoleAllowed } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { withTenantDb } from "@/lib/db";
+import { safeNonNegativeNumber, sanitizeText } from "@/lib/validate";
 
 export async function PATCH(req: NextRequest) {
   try {
@@ -29,13 +30,13 @@ export async function PATCH(req: NextRequest) {
            updated_at = NOW()
          WHERE id = $8`,
         [
-          body?.name !== undefined ? String(body.name).trim() : null,
-          body?.businessType !== undefined ? String(body.businessType).trim() : null,
-          body?.location !== undefined ? String(body.location).trim() : null,
-          body?.currency !== undefined ? String(body.currency).trim() : null,
-          body?.taxRate !== undefined ? Math.min(100, Math.max(0, Number(body.taxRate) || 0)) : null,
-          body?.phone !== undefined ? String(body.phone).trim() : null,
-          body?.email !== undefined ? String(body.email).trim() : null,
+          body?.name !== undefined ? sanitizeText(body.name, 150) : null,
+          body?.businessType !== undefined ? sanitizeText(body.businessType, 80) : null,
+          body?.location !== undefined ? sanitizeText(body.location, 150) : null,
+          body?.currency !== undefined ? sanitizeText(body.currency, 16) : null,
+          body?.taxRate !== undefined ? safeNonNegativeNumber(body.taxRate, 0, 100) : null,
+          body?.phone !== undefined ? sanitizeText(body.phone, 40) : null,
+          body?.email !== undefined ? sanitizeText(body.email, 160) : null,
           tenantId,
         ]
       );

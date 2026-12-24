@@ -12,6 +12,7 @@ import { recordAuditLog } from "@/lib/audit";
 import { isDatabaseConfigured, withSystemDb } from "@/lib/db";
 import { normalizePlan } from "@/lib/pricing";
 import { getEatDateStr } from "@/lib/timezone";
+import { sanitizeText } from "@/lib/validate";
 
 export async function POST(req: NextRequest) {
   try {
@@ -31,18 +32,18 @@ export async function POST(req: NextRequest) {
         { status: 429 }
       );
     }
-    await recordPersistentFailedAttempt(rateKey, 10, 15);
+    await recordPersistentFailedAttempt(rateKey, 5, 15);
 
     const body = await req.json().catch(() => null);
-    const ownerName = String(body?.owner?.name || "").trim();
-    const ownerEmail = String(body?.owner?.email || "").trim().toLowerCase();
-    const ownerPhone = String(body?.owner?.phone || "").trim();
+    const ownerName = sanitizeText(body?.owner?.name, 120);
+    const ownerEmail = sanitizeText(body?.owner?.email, 160).toLowerCase();
+    const ownerPhone = sanitizeText(body?.owner?.phone, 40);
     const ownerPassword = String(body?.owner?.password || "");
     const ownerPin = String(body?.owner?.pin || "").trim();
 
-    const bizName = String(body?.business?.name || "").trim();
-    const bizType = String(body?.business?.type || "Retail Shop").trim();
-    const bizLocation = String(body?.business?.location || "Dar es Salaam").trim();
+    const bizName = sanitizeText(body?.business?.name, 150);
+    const bizType = sanitizeText(body?.business?.type || "Retail Shop", 80) || "Retail Shop";
+    const bizLocation = sanitizeText(body?.business?.location || "Dar es Salaam", 150) || "Dar es Salaam";
     const plan = normalizePlan(body?.plan || "STARTER");
 
     if (!ownerName || !ownerEmail || !ownerPassword || !bizName) {
@@ -59,9 +60,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (ownerPassword.length < 8) {
+    if (ownerPassword.length < 8 || ownerPassword.length > 128) {
       return NextResponse.json(
-        { error: "Nenosiri linapaswa kuwa na herufi zisizopungua 8." },
+        { error: "Nenosiri linapaswa kuwa kati ya herufi 8 na 128." },
         { status: 400 }
       );
     }
@@ -79,8 +80,8 @@ export async function POST(req: NextRequest) {
     const warehouseId = `wh-${randomUUID().slice(0, 12)}`;
     const regId = `${bizId}:${branchId}:${getEatDateStr(0)}`;
 
-    const passwordHash = hashSecret(ownerPassword);
-    const pinHash = ownerPin ? hashSecret(ownerPin) : null;
+    const passwordHash = await hashSecret(ownerPassword);
+    const pinHash = ownerPin ? await hashSecret(ownerPin) : null;
     const todayDate = getEatDateStr(0);
 
     const created = await withSystemDb(async (client) => {

@@ -4,6 +4,7 @@ import { getAuthenticatedSession, getClientIp } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { withTenantDb } from "@/lib/db";
 import { buildEatIsoTimestamp, getEatDateStr } from "@/lib/timezone";
+import { safeNonNegativeNumber, safePositiveInt, sanitizeText } from "@/lib/validate";
 
 export async function POST(req: NextRequest) {
   try {
@@ -13,19 +14,19 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json().catch(() => null);
-    const itemsRaw = Array.isArray(body?.items) ? body.items : [];
+    const itemsRaw = Array.isArray(body?.items) ? body.items.slice(0, 200) : [];
     if (itemsRaw.length === 0) {
       return NextResponse.json({ error: "Kikapu cha mauzo hakina bidhaa." }, { status: 400 });
     }
 
     const tenantId = session.effectiveTenantId;
     const clientIp = getClientIp(req);
-    const paymentMethod = String(body?.paymentMethod || "CASH").toUpperCase();
-    const customerName = body?.customerName ? String(body.customerName).trim() : null;
-    const customerPhone = body?.customerPhone ? String(body.customerPhone).trim() : null;
-    const discount = Math.max(0, Number(body?.discount) || 0);
+    const paymentMethod = String(body?.paymentMethod || "CASH").toUpperCase().slice(0, 32);
+    const customerName = body?.customerName ? sanitizeText(body.customerName, 140) : null;
+    const customerPhone = body?.customerPhone ? sanitizeText(body.customerPhone, 40) : null;
+    const requestedDiscount = safeNonNegativeNumber(body?.discount, 0);
     const applyTax = Boolean(body?.applyTax);
-    const businessDate = String(body?.businessDate || getEatDateStr(0));
+    const businessDate = String(body?.businessDate || getEatDateStr(0)).slice(0, 10);
 
     const result = await withTenantDb(tenantId, async (client) => {
       const bizRes = await client.query<{ tax_rate: number }>(
@@ -61,7 +62,7 @@ export async function POST(req: NextRequest) {
       let subtotal = 0;
       for (const raw of itemsRaw) {
         const prodId = String(raw?.productId || raw?.product?.id || "").trim();
-        const qty = Math.floor(Number(raw?.quantity) || 0);
+        const qty = safePositiveInt(raw?.quantity, 0, 100_000);
         if (!prodId || qty <= 0) {
           return { error: "Bidhaa au idadi batili kwenye mauzo.", status: 400 as const };
         }
@@ -92,8 +93,11 @@ export async function POST(req: NextRequest) {
           };
         }
 
-        // Authoritative price check (disallow arbitrary negative or >0 price overrides below zero)
-        const itemDiscount = Math.max(0, Number(raw?.discount) || 0);
+        // Authoritative price check: clamp item discount safely against selling_price
+        const itemDiscount = Math.min(
+          Number(prod.selling_price),
+          safeNonNegativeNumber(raw?.discount, 0)
+        );
         const unitPrice = Math.max(0, Number(prod.selling_price) - itemDiscount);
         const lineTotal = unitPrice * qty;
         subtotal += lineTotal;
@@ -111,11 +115,13 @@ export async function POST(req: NextRequest) {
         });
       }
 
+      const discount = Math.min(subtotal, requestedDiscount);
       const taxableAmount = Math.max(0, subtotal - discount);
       const tax = applyTax && bizTaxRate > 0 ? Math.round((taxableAmount * bizTaxRate) / 100) : 0;
       const total = Math.max(0, taxableAmount + tax);
-      const paidRaw = body?.paidAmount !== undefined ? Number(body.paidAmount) : total;
-      const paidAmount = Math.min(total, Math.max(0, paidRaw));
+      const paidRaw =
+        body?.paidAmount !== undefined ? safeNonNegativeNumber(body.paidAmount, total) : total;
+      const paidAmount = Math.min(total, paidRaw);
       const balance = Math.max(0, total - paidAmount);
 
       const saleId = `sale-${randomUUID().slice(0, 12)}`;

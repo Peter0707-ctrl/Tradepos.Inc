@@ -1,8 +1,15 @@
 import { randomUUID } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { getAuthenticatedSession, getClientIp, hashSecret, isRoleAllowed } from "@/lib/auth";
+import {
+  getAuthenticatedSession,
+  getClientIp,
+  hashSecret,
+  invalidateUserSessions,
+  isRoleAllowed,
+} from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { withSystemDb, withTenantDb } from "@/lib/db";
+import { safeImageUrl, sanitizeText } from "@/lib/validate";
 
 export async function POST(req: NextRequest) {
   try {
@@ -15,14 +22,28 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json().catch(() => null);
-    const name = String(body?.name || "").trim();
-    const email = String(body?.email || "").trim().toLowerCase();
-    const phone = String(body?.phone || "").trim();
+    const name = sanitizeText(body?.name, 120);
+    const email = sanitizeText(body?.email, 160).toLowerCase();
+    const phone = sanitizeText(body?.phone, 40);
     const password = String(body?.password || "");
     const pin = String(body?.pin || "").trim();
-    const branch = String(body?.branch || "Main Branch").trim();
+    const branch = sanitizeText(body?.branch || "Main Branch", 100) || "Main Branch";
     const requestedRole = String(body?.role || "CASHIER").toUpperCase();
-    const allowedStaffRoles = ["OWNER", "MANAGER", "ACCOUNTANT", "CASHIER", "STOREKEEPER"];
+
+    // Privilege boundary: Only OWNER or SUPER_ADMIN can provision another OWNER
+    const canAssignOwner = session.role === "OWNER" || session.isSuperAdmin;
+    const allowedStaffRoles = canAssignOwner
+      ? ["OWNER", "MANAGER", "ACCOUNTANT", "CASHIER", "STOREKEEPER"]
+      : ["MANAGER", "ACCOUNTANT", "CASHIER", "STOREKEEPER"];
+    if (requestedRole === "SUPER_ADMIN") {
+      return NextResponse.json({ error: "Forbidden role assignment." }, { status: 403 });
+    }
+    if (requestedRole === "OWNER" && !canAssignOwner) {
+      return NextResponse.json(
+        { error: "Mmiliki wa biashara pekee anaweza kuunda akaunti ya OWNER." },
+        { status: 403 }
+      );
+    }
     const role = allowedStaffRoles.includes(requestedRole) ? requestedRole : "CASHIER";
 
     if (!name || !email || !phone) {
@@ -32,9 +53,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (password.length < 8) {
+    if (password.length < 8 || password.length > 128) {
       return NextResponse.json(
-        { error: "Nenosiri la mfanyakazi linapaswa kuwa na herufi zisizopungua 8." },
+        { error: "Nenosiri la mfanyakazi linapaswa kuwa kati ya herufi 8 na 128." },
         { status: 400 }
       );
     }
@@ -64,8 +85,8 @@ export async function POST(req: NextRequest) {
 
     const tenantId = session.effectiveTenantId;
     const id = `emp-${randomUUID().slice(0, 12)}`;
-    const passwordHash = hashSecret(password);
-    const pinHash = pin ? hashSecret(pin) : null;
+    const passwordHash = await hashSecret(password);
+    const pinHash = pin ? await hashSecret(pin) : null;
 
     await withTenantDb(tenantId, async (client) => {
       const brQ = await client.query<{ id: string }>(
@@ -136,9 +157,9 @@ export async function PATCH(req: NextRequest) {
     const newPassword = body?.password ? String(body.password) : "";
     const newPin = body?.pin !== undefined ? String(body.pin).trim() : "";
 
-    if (newPassword && newPassword.length < 8) {
+    if (newPassword && (newPassword.length < 8 || newPassword.length > 128)) {
       return NextResponse.json(
-        { error: "Nenosiri linapaswa kuwa na herufi zisizopungua 8." },
+        { error: "Nenosiri linapaswa kuwa kati ya herufi 8 na 128." },
         { status: 400 }
       );
     }
@@ -149,46 +170,80 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
+    const canActAsOwner = session.role === "OWNER" || session.isSuperAdmin;
+    const passwordHashNext = newPassword ? await hashSecret(newPassword) : null;
+    const pinHashNext = newPin ? await hashSecret(newPin) : null;
+
+    let shouldRevokeSessions = false;
+    let forbiddenOwnerProtection = false;
+
     await withTenantDb(tenantId, async (client) => {
+      const targetQ = await client.query<{ id: string; role: string }>(
+        `SELECT id, role FROM users WHERE id = $1 AND tenant_id = $2`,
+        [targetId, tenantId]
+      );
+      const targetRow = targetQ.rows[0];
+      if (!targetRow) return;
+
+      // Prevent MANAGER from altering, suspending, or resetting credentials of an OWNER
+      if (targetRow.role === "OWNER" && targetId !== session.userId && !canActAsOwner) {
+        forbiddenOwnerProtection = true;
+        return;
+      }
+
       const updates: string[] = [];
       const vals: unknown[] = [];
       let idx = 1;
 
       if (body?.name !== undefined) {
-        updates.push(`name = $${idx++}`);
-        vals.push(String(body.name).trim());
+        const cleanName = sanitizeText(body.name, 120);
+        if (cleanName) {
+          updates.push(`name = $${idx++}`);
+          vals.push(cleanName);
+        }
       }
       if (body?.phone !== undefined) {
         updates.push(`phone = $${idx++}`);
-        vals.push(String(body.phone).trim());
+        vals.push(sanitizeText(body.phone, 40));
       }
       if (body?.avatar !== undefined) {
+        const safeAvatar = body.avatar === "" ? null : safeImageUrl(body.avatar, tenantId);
+        if (body.avatar !== "" && !safeAvatar) {
+          throw new Error("INVALID_AVATAR");
+        }
         updates.push(`avatar_url = $${idx++}`);
-        vals.push(String(body.avatar));
+        vals.push(safeAvatar);
       }
       if (canManageOthers && body?.status !== undefined) {
         const nextStatus = body.status === "Suspended" ? "Suspended" : "Active";
         updates.push(`status = $${idx++}`);
         vals.push(nextStatus);
+        if (nextStatus === "Suspended") shouldRevokeSessions = true;
       }
       if (canManageOthers && body?.role !== undefined) {
         const reqRole = String(body.role).toUpperCase();
-        if (["OWNER", "MANAGER", "ACCOUNTANT", "CASHIER", "STOREKEEPER"].includes(reqRole)) {
+        const allowedTargets = canActAsOwner
+          ? ["OWNER", "MANAGER", "ACCOUNTANT", "CASHIER", "STOREKEEPER"]
+          : ["MANAGER", "ACCOUNTANT", "CASHIER", "STOREKEEPER"];
+        if (allowedTargets.includes(reqRole)) {
           updates.push(`role = $${idx++}`);
           vals.push(reqRole);
+          shouldRevokeSessions = true;
         }
       }
       if (canManageOthers && body?.branch !== undefined) {
         updates.push(`branch_name = $${idx++}`);
-        vals.push(String(body.branch).trim());
+        vals.push(sanitizeText(body.branch, 100));
       }
-      if (newPassword) {
+      if (passwordHashNext) {
         updates.push(`password_hash = $${idx++}`);
-        vals.push(hashSecret(newPassword));
+        vals.push(passwordHashNext);
+        shouldRevokeSessions = true;
       }
-      if (newPin) {
+      if (pinHashNext) {
         updates.push(`pin_hash = $${idx++}`);
-        vals.push(hashSecret(newPin));
+        vals.push(pinHashNext);
+        shouldRevokeSessions = true;
       }
 
       if (updates.length > 0) {
@@ -207,6 +262,20 @@ export async function PATCH(req: NextRequest) {
         ipAddress: getClientIp(req),
       });
     });
+
+    if (forbiddenOwnerProtection) {
+      return NextResponse.json(
+        { error: "Huna ruhusa ya kubadilisha akaunti ya mmiliki wa biashara." },
+        { status: 403 }
+      );
+    }
+
+    if (shouldRevokeSessions) {
+      await invalidateUserSessions(
+        targetId,
+        targetId === session.userId ? session.sessionId : undefined
+      );
+    }
 
     return NextResponse.json({ success: true });
   } catch {

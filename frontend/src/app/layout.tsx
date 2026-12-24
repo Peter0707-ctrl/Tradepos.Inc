@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import Script from "next/script";
 import "./globals.css";
 import { DynamicBackground } from "@/components/DynamicBackground";
 
@@ -118,24 +119,6 @@ export default function RootLayout({
             }),
           }}
         />
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `
-              if (typeof window !== 'undefined') {
-                window.__deferredPwaPrompt = null;
-                window.addEventListener('beforeinstallprompt', function(e) {
-                  e.preventDefault();
-                  window.__deferredPwaPrompt = e;
-                  window.dispatchEvent(new Event('tradepos-pwa-prompt-ready'));
-                });
-                window.addEventListener('appinstalled', function() {
-                  window.__deferredPwaPrompt = null;
-                  window.dispatchEvent(new Event('tradepos-pwa-installed'));
-                });
-              }
-            `,
-          }}
-        />
       </head>
       <body className="antialiased text-[#1E241E] min-h-screen relative font-sans">
         {/* Dynamic Multi-Photo Business Background cycling smoothly across the entire system */}
@@ -146,26 +129,8 @@ export default function RootLayout({
           {children}
         </div>
 
-        {/* PWA Service Worker Registration */}
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `
-              if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-                if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
-                  navigator.serviceWorker.getRegistrations().then(function(registrations) {
-                    for (var r of registrations) {
-                      r.unregister();
-                    }
-                  });
-                } else {
-                  navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function(err) {
-                    console.warn('TradePOS PWA ServiceWorker registration failed:', err);
-                  });
-                }
-              }
-            `,
-          }}
-        />
+        {/* External PWA Service Worker & Install Prompt Handler */}
+        <Script src="/pwa-init.js" strategy="afterInteractive" />
       </body>
     </html>
   );

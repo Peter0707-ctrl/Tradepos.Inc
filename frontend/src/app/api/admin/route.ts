@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAuthenticatedSession, getClientIp, hashSecret } from "@/lib/auth";
+import {
+  getAuthenticatedSession,
+  getClientIp,
+  hashSecret,
+  invalidateUserSessions,
+} from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { checkDatabaseHealth, withSystemDb } from "@/lib/db";
 import { getEatDateStr } from "@/lib/timezone";
@@ -290,8 +295,11 @@ export async function POST(req: NextRequest) {
       const newPassword = body?.password ? String(body.password) : "";
       const newPin = body?.pin ? String(body.pin).trim() : "";
 
-      if (newPassword && newPassword.length < 8) {
-        return NextResponse.json({ error: "Password too short (min 8 chars)" }, { status: 400 });
+      if (newPassword && (newPassword.length < 8 || newPassword.length > 128)) {
+        return NextResponse.json(
+          { error: "Password length must be between 8 and 128 characters" },
+          { status: 400 }
+        );
       }
       if (newPin && !/^\d{4}$/.test(newPin)) {
         return NextResponse.json({ error: "PIN must be 4 digits" }, { status: 400 });
@@ -300,21 +308,24 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Nothing to reset" }, { status: 400 });
       }
 
+      const passwordHashNext = newPassword ? await hashSecret(newPassword) : null;
+      const pinHashNext = newPin ? await hashSecret(newPin) : null;
+
       await withSystemDb(async (client) => {
         const uQ = await client.query<{ tenant_id: string }>(
           `SELECT tenant_id FROM users WHERE id = $1`,
           [userId]
         );
         const tenantId = uQ.rows[0]?.tenant_id || null;
-        if (newPassword) {
+        if (passwordHashNext) {
           await client.query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [
-            hashSecret(newPassword),
+            passwordHashNext,
             userId,
           ]);
         }
-        if (newPin) {
+        if (pinHashNext) {
           await client.query(`UPDATE users SET pin_hash = $1 WHERE id = $2`, [
-            hashSecret(newPin),
+            pinHashNext,
             userId,
           ]);
         }
@@ -326,6 +337,8 @@ export async function POST(req: NextRequest) {
           ipAddress: clientIp,
         });
       });
+
+      await invalidateUserSessions(userId);
       return NextResponse.json({ success: true });
     }
 

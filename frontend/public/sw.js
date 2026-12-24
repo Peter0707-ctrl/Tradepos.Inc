@@ -19,6 +19,7 @@ if (isLocalhost) {
   const STATIC_ASSETS = [
     '/',
     '/manifest.json',
+    '/pwa-init.js',
     '/icons/icon.svg',
     '/icons/icon-192.png',
     '/icons/icon-512.png',

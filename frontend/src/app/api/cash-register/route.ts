@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAuthenticatedSession, getClientIp } from "@/lib/auth";
+import { getAuthenticatedSession, getClientIp, isRoleAllowed } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { withTenantDb } from "@/lib/db";
 import { getEatDateStr } from "@/lib/timezone";
+import { safeNonNegativeNumber } from "@/lib/validate";
 
 export async function PATCH(req: NextRequest) {
   try {
@@ -53,21 +54,40 @@ export async function PATCH(req: NextRequest) {
         opened_at: `${businessDate} 08:00`,
       };
 
+      const canEditLedgerCore = isRoleAllowed(session.role, [
+        "OWNER",
+        "MANAGER",
+        "ACCOUNTANT",
+        "SUPER_ADMIN",
+      ]);
+
       const next = {
         openingBalance:
-          body?.openingBalance !== undefined ? Math.max(0, Number(body.openingBalance) || 0) : Number(cur.opening_balance),
+          body?.openingBalance !== undefined && (canEditLedgerCore || !existing.rows[0])
+            ? safeNonNegativeNumber(body.openingBalance, Number(cur.opening_balance))
+            : Number(cur.opening_balance),
         cashSales:
-          body?.cashSales !== undefined ? Math.max(0, Number(body.cashSales) || 0) : Number(cur.cash_sales),
+          body?.cashSales !== undefined && canEditLedgerCore
+            ? safeNonNegativeNumber(body.cashSales, Number(cur.cash_sales))
+            : Number(cur.cash_sales),
         cashExpenses:
-          body?.cashExpenses !== undefined ? Math.max(0, Number(body.cashExpenses) || 0) : Number(cur.cash_expenses),
+          body?.cashExpenses !== undefined && canEditLedgerCore
+            ? safeNonNegativeNumber(body.cashExpenses, Number(cur.cash_expenses))
+            : Number(cur.cash_expenses),
         cashDeposits:
-          body?.cashDeposits !== undefined ? Math.max(0, Number(body.cashDeposits) || 0) : Number(cur.cash_deposits),
+          body?.cashDeposits !== undefined
+            ? safeNonNegativeNumber(body.cashDeposits, Number(cur.cash_deposits))
+            : Number(cur.cash_deposits),
         cashWithdrawals:
-          body?.cashWithdrawals !== undefined ? Math.max(0, Number(body.cashWithdrawals) || 0) : Number(cur.cash_withdrawals),
+          body?.cashWithdrawals !== undefined
+            ? safeNonNegativeNumber(body.cashWithdrawals, Number(cur.cash_withdrawals))
+            : Number(cur.cash_withdrawals),
         actualCash:
-          body?.actualCash !== undefined ? Math.max(0, Number(body.actualCash) || 0) : Number(cur.actual_cash),
+          body?.actualCash !== undefined
+            ? safeNonNegativeNumber(body.actualCash, Number(cur.actual_cash))
+            : Number(cur.actual_cash),
         isOpen: body?.isOpen !== undefined ? Boolean(body.isOpen) : Boolean(cur.is_open),
-        openedAt: body?.openedAt !== undefined ? String(body.openedAt) : cur.opened_at || `${businessDate} 08:00`,
+        openedAt: body?.openedAt !== undefined ? String(body.openedAt).slice(0, 64) : cur.opened_at || `${businessDate} 08:00`,
       };
 
       await client.query(

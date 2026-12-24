@@ -2,12 +2,16 @@ import {
   createHash,
   createHmac,
   randomBytes,
-  scryptSync,
+  scrypt,
   timingSafeEqual,
 } from "crypto";
+import { promisify } from "util";
 import { NextRequest, NextResponse } from "next/server";
 import { isDatabaseConfigured, withSystemDb } from "./db";
 import { resolveSecret } from "./secretVault";
+
+const scryptAsync = promisify(scrypt);
+const MAX_SECRET_INPUT_LEN = 256;
 
 export type AppRole =
   | "OWNER"
@@ -62,25 +66,45 @@ function getSessionSigningSecret(): string | null {
   return globalForAuth.__tradeposEphemeralSessionSecret;
 }
 
+function sanitizeIpToken(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const cleaned = raw.trim().replace(/^::ffff:/i, "").replace(/[^0-9a-fA-F.:]/g, "").slice(0, 64);
+  if (!cleaned || cleaned.length < 3) return null;
+  return cleaned;
+}
+
 export function getClientIp(req: NextRequest): string {
+  // Prefer Cloudflare edge-verified client IP when proxied through Cloudflare
+  if (req.headers.get("cf-ray")) {
+    const cfIp = sanitizeIpToken(req.headers.get("cf-connecting-ip"));
+    if (cfIp) return cfIp;
+  }
+
+  const realIp = sanitizeIpToken(req.headers.get("x-real-ip"));
+  if (realIp) return realIp;
+
+  // Use the right-most proxy-appended IP in X-Forwarded-For to resist left-side header spoofing
   const xff = req.headers.get("x-forwarded-for");
   if (xff) {
-    const first = xff.split(",")[0]?.trim();
-    if (first) return first.slice(0, 64);
+    const parts = xff.split(",").map((p) => sanitizeIpToken(p)).filter(Boolean) as string[];
+    const lastHop = parts.at(-1);
+    if (lastHop) return lastHop;
   }
-  const realIp = req.headers.get("x-real-ip")?.trim();
-  if (realIp) return realIp.slice(0, 64);
+
   return "unknown";
 }
 
-export function hashSecret(plain: string): string {
+export async function hashSecret(plain: string): Promise<string> {
+  if (plain.length > MAX_SECRET_INPUT_LEN) {
+    throw new Error("Input exceeds maximum password length.");
+  }
   const salt = randomBytes(16).toString("hex");
-  const derived = scryptSync(plain, salt, 64).toString("hex");
-  return `scrypt$v1$${salt}$${derived}`;
+  const derived = (await scryptAsync(plain, salt, 64)) as Buffer;
+  return `scrypt$v1$${salt}$${derived.toString("hex")}`;
 }
 
-export function verifySecretHash(plain: string, storedHash: string): boolean {
-  if (!plain || !storedHash) return false;
+export async function verifySecretHash(plain: string, storedHash: string): Promise<boolean> {
+  if (!plain || !storedHash || plain.length > MAX_SECRET_INPUT_LEN) return false;
 
   if (storedHash.startsWith("scrypt$v1$")) {
     const parts = storedHash.split("$");
@@ -89,7 +113,7 @@ export function verifySecretHash(plain: string, storedHash: string): boolean {
     const expectedHex = parts[3];
     if (!salt || !expectedHex) return false;
     try {
-      const derived = scryptSync(plain, salt, 64);
+      const derived = (await scryptAsync(plain, salt, 64)) as Buffer;
       const expected = Buffer.from(expectedHex, "hex");
       if (derived.length !== expected.length) return false;
       return timingSafeEqual(derived, expected);
@@ -211,6 +235,23 @@ export async function destroyServerSession(req: NextRequest): Promise<void> {
   });
 }
 
+export async function invalidateUserSessions(
+  userId: string,
+  exceptSessionId?: string
+): Promise<void> {
+  if (!isDatabaseConfigured() || !userId) return;
+  await withSystemDb(async (client) => {
+    if (exceptSessionId) {
+      await client.query(
+        `DELETE FROM sessions WHERE user_id = $1 AND id <> $2`,
+        [userId, exceptSessionId]
+      );
+    } else {
+      await client.query(`DELETE FROM sessions WHERE user_id = $1`, [userId]);
+    }
+  });
+}
+
 export async function getAuthenticatedSession(
   req: NextRequest
 ): Promise<AuthenticatedSession | null> {
@@ -228,6 +269,7 @@ export async function getAuthenticatedSession(
       tenant_id: string | null;
       impersonating_tenant_id: string | null;
       role: AppRole;
+      u_role: AppRole | null;
       u_name: string | null;
       u_email: string | null;
       u_phone: string | null;
@@ -236,7 +278,7 @@ export async function getAuthenticatedSession(
       u_status: string | null;
     }>(
       `SELECT s.id AS session_id, s.user_id, s.tenant_id, s.impersonating_tenant_id, s.role,
-              u.name AS u_name, u.email AS u_email, u.phone AS u_phone,
+              u.role AS u_role, u.name AS u_name, u.email AS u_email, u.phone AS u_phone,
               u.branch_id AS u_branch_id, u.avatar_url AS u_avatar, u.status AS u_status
        FROM sessions s
        LEFT JOIN users u ON u.id = s.user_id
@@ -268,13 +310,17 @@ export async function getAuthenticatedSession(
       return null;
     }
 
+    // Always enforce live DB role so role changes / demotions apply immediately
+    const liveRole: AppRole =
+      row.u_role && row.u_role !== "SUPER_ADMIN" ? row.u_role : row.role;
+
     return {
       sessionId: row.session_id,
       userId: row.user_id,
       name: row.u_name,
       email: row.u_email || "",
       phone: row.u_phone || "",
-      role: row.role,
+      role: liveRole,
       businessId: row.tenant_id,
       branchId: row.u_branch_id || "",
       avatar: row.u_avatar || undefined,

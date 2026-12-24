@@ -32,8 +32,12 @@ export async function POST(req: NextRequest) {
 
     const clientIp = getClientIp(req);
     const rateKey = `pin:${session.effectiveTenantId}:${clientIp}`;
-    const limit = await checkPersistentRateLimit(rateKey);
-    if (limit.blocked) {
+    const ipRateKey = `pin:ip:${clientIp}`;
+    const [limit, ipLimit] = await Promise.all([
+      checkPersistentRateLimit(rateKey),
+      checkPersistentRateLimit(ipRateKey),
+    ]);
+    if (limit.blocked || ipLimit.blocked) {
       return NextResponse.json(
         { error: "Majaribio mengi ya PIN yasiyo sahihi. Jaribu tena baadae." },
         { status: 429 }
@@ -67,7 +71,7 @@ export async function POST(req: NextRequest) {
 
       let matched: (typeof candidates.rows)[number] | null = null;
       for (const row of candidates.rows) {
-        if (row.pin_hash && verifySecretHash(pin, row.pin_hash)) {
+        if (row.pin_hash && (await verifySecretHash(pin, row.pin_hash))) {
           matched = row;
           break;
         }
@@ -111,7 +115,10 @@ export async function POST(req: NextRequest) {
     });
 
     if (!switched) {
-      await recordPersistentFailedAttempt(rateKey, 5, 10);
+      await Promise.all([
+        recordPersistentFailedAttempt(rateKey, 5, 10),
+        recordPersistentFailedAttempt(ipRateKey, 15, 15),
+      ]);
       return NextResponse.json(
         { error: "PIN uliyoweka si sahihi au haijawekwa kwa mtumiaji huyu." },
         { status: 401 }

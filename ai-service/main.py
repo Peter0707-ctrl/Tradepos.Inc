@@ -1,4 +1,5 @@
 import os
+import hmac
 import datetime
 import json
 import urllib.request
@@ -9,6 +10,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 _enable_docs = os.getenv("ENABLE_SWAGGER_DOCS", "false").lower() == "true"
+AI_SERVICE_API_KEY = os.getenv("AI_SERVICE_API_KEY", "").strip()
+IS_PROD = os.getenv("ENVIRONMENT", "production").lower() == "production"
 
 app = FastAPI(
     title="TradePOS AI Assistant & Predictive Analytics Service",
@@ -67,14 +70,24 @@ def health_check():
     }
 
 
-COPETRA_AI_URL = os.getenv(
-    "COPETRA_AI_URL",
-    "https://miraculous-forgiveness-production-10d4.up.railway.app/api/chat",
-)
+COPETRA_AI_URL = os.getenv("COPETRA_AI_URL", "").strip()
 
 
 @app.post("/api/ai/ask", response_model=QueryResponse)
-def ask_business_ai(req: QueryRequest, x_tenant_id: Optional[str] = Header(None)):
+def ask_business_ai(
+    req: QueryRequest,
+    x_tenant_id: Optional[str] = Header(None),
+    x_api_key: Optional[str] = Header(None),
+    authorization: Optional[str] = Header(None),
+):
+    if AI_SERVICE_API_KEY:
+        bearer = authorization[7:].strip() if authorization and authorization.lower().startswith("bearer ") else ""
+        provided = (x_api_key or bearer).strip()
+        if not provided or not hmac.compare_digest(provided, AI_SERVICE_API_KEY):
+            raise HTTPException(status_code=401, detail="Unauthorized")
+    elif IS_PROD:
+        raise HTTPException(status_code=503, detail="Service authorization key is not configured.")
+
     tenant = (x_tenant_id or req.tenant_id or "").strip()
     if not tenant or len(tenant) > 128:
         raise HTTPException(
@@ -94,26 +107,27 @@ def ask_business_ai(req: QueryRequest, x_tenant_id: Optional[str] = Header(None)
         f"Toa jibu na ushauri makini wa kibiashara."
     )
 
-    try:
-        data = json.dumps({"message": prompt}).encode("utf-8")
-        request = urllib.request.Request(
-            COPETRA_AI_URL,
-            data=data,
-            headers={"Content-Type": "application/json", "User-Agent": "TradePOS-AI-Service/1.0"},
-        )
-        with urllib.request.urlopen(request, timeout=15) as response:
-            if response.status == 200:
-                res_json = json.loads(response.read().decode("utf-8"))
-                copetra_ans = res_json.get("response")
-                if copetra_ans:
-                    return QueryResponse(
-                        answer=copetra_ans,
-                        type="RECOMMENDATION",
-                        confidence_score=0.98,
-                        health_score=85,
-                    )
-    except Exception:
-        pass
+    if COPETRA_AI_URL.startswith("https://"):
+        try:
+            data = json.dumps({"message": prompt}).encode("utf-8")
+            request = urllib.request.Request(
+                COPETRA_AI_URL,
+                data=data,
+                headers={"Content-Type": "application/json", "User-Agent": "TradePOS-AI-Service/1.0"},
+            )
+            with urllib.request.urlopen(request, timeout=15) as response:
+                if response.status == 200:
+                    res_json = json.loads(response.read().decode("utf-8"))
+                    copetra_ans = res_json.get("response")
+                    if copetra_ans:
+                        return QueryResponse(
+                            answer=copetra_ans,
+                            type="RECOMMENDATION",
+                            confidence_score=0.98,
+                            health_score=85,
+                        )
+        except Exception:
+            pass
 
     q = safe_query.lower()
     if "sell" in q or "today" in q or "sales" in q:

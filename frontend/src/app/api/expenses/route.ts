@@ -4,6 +4,7 @@ import { getAuthenticatedSession, getClientIp } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { withTenantDb } from "@/lib/db";
 import { getEatDateStr } from "@/lib/timezone";
+import { safeNonNegativeNumber, sanitizeText } from "@/lib/validate";
 
 export async function POST(req: NextRequest) {
   try {
@@ -13,13 +14,13 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json().catch(() => null);
-    const category = String(body?.category || "Operesheni").trim();
-    const title = String(body?.title || body?.description || "Matumizi").trim();
-    const description = body?.description ? String(body.description).trim() : title;
-    const paymentMethod = String(body?.paymentMethod || "CASH").toUpperCase();
-    const amount = Math.max(0, Number(body?.amount) || 0);
-    const dateStr = String(body?.date || getEatDateStr(0));
-    const notes = body?.notes ? String(body.notes).trim() : null;
+    const category = sanitizeText(body?.category || "Operesheni", 80) || "Operesheni";
+    const title = sanitizeText(body?.title || body?.description || "Matumizi", 160);
+    const description = body?.description ? sanitizeText(body.description, 400) : title;
+    const paymentMethod = String(body?.paymentMethod || "CASH").toUpperCase().slice(0, 32);
+    const amount = safeNonNegativeNumber(body?.amount, 0);
+    const dateStr = String(body?.date || getEatDateStr(0)).slice(0, 10);
+    const notes = body?.notes ? sanitizeText(body.notes, 500) : null;
 
     if (!title || amount <= 0) {
       return NextResponse.json(

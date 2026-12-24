@@ -4,6 +4,7 @@ import { getAuthenticatedSession, getClientIp, isRoleAllowed } from "@/lib/auth"
 import { recordAuditLog } from "@/lib/audit";
 import { withTenantDb } from "@/lib/db";
 import { getEatDateStr } from "@/lib/timezone";
+import { safeNonNegativeNumber, safePositiveInt, sanitizeText } from "@/lib/validate";
 
 const PO_ROLES = ["OWNER", "MANAGER", "ACCOUNTANT", "STOREKEEPER", "SUPER_ADMIN"] as const;
 
@@ -29,11 +30,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const normalizedItems = items.map((it: { productName?: string; quantity?: number; buyingPrice?: number }) => {
-      const qty = Math.max(1, Math.floor(Number(it?.quantity) || 1));
-      const price = Math.max(0, Number(it?.buyingPrice) || 0);
+    const normalizedItems = items.slice(0, 200).map((it: { productName?: string; quantity?: number; buyingPrice?: number }) => {
+      const qty = safePositiveInt(it?.quantity, 1, 100_000);
+      const price = safeNonNegativeNumber(it?.buyingPrice, 0);
       return {
-        productName: String(it?.productName || "Item").trim(),
+        productName: sanitizeText(it?.productName || "Item", 160) || "Item",
         quantity: qty,
         buyingPrice: price,
         total: qty * price,
@@ -41,7 +42,7 @@ export async function POST(req: NextRequest) {
     });
 
     const totalAmount = normalizedItems.reduce((s: number, i: { total: number }) => s + i.total, 0);
-    const paidAmount = Math.min(totalAmount, Math.max(0, Number(body?.paidAmount) || 0));
+    const paidAmount = Math.min(totalAmount, safeNonNegativeNumber(body?.paidAmount, 0));
     const tenantId = session.effectiveTenantId;
     const poId = `po-${randomUUID().slice(0, 12)}`;
     const orderNumber = `PO-${Math.floor(100000 + Math.random() * 900000)}`;
@@ -239,7 +240,7 @@ export async function PATCH(req: NextRequest) {
       }
 
       if (action === "pay") {
-        const payAmount = Math.max(0, Number(body?.amount) || 0);
+        const payAmount = safeNonNegativeNumber(body?.amount, 0);
         const remaining = Math.max(0, Number(po.total_amount) - Number(po.paid_amount));
         if (payAmount <= 0 || remaining <= 0) {
           return { error: "Kiasi cha malipo si sahihi au oda imekwishalipwa.", status: 400 as const };

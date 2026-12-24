@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { checkPersistentRateLimit, getClientIp, recordPersistentFailedAttempt } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { isDatabaseConfigured, withSystemDb } from "@/lib/db";
+import { sanitizeText } from "@/lib/validate";
 
 export async function POST(req: NextRequest) {
   try {
@@ -24,9 +25,9 @@ export async function POST(req: NextRequest) {
     }
     await recordPersistentFailedAttempt(rateKey, 5, 15);
 
-    const body = await req.json();
-    const identifier = String(body?.email || body?.identifier || "").trim().toLowerCase();
-    const note = String(body?.reason || "Ombi la kubadilisha nenosiri").trim().slice(0, 500);
+    const body = await req.json().catch(() => null);
+    const identifier = sanitizeText(body?.email || body?.identifier, 160).toLowerCase();
+    const note = sanitizeText(body?.reason || "Ombi la kubadilisha nenosiri", 500);
 
     if (!identifier || identifier.length < 4) {
       return NextResponse.json(
@@ -34,6 +35,17 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
+
+    const acctRateKey = `forgot:id:${identifier.slice(0, 64)}`;
+    const acctLimit = await checkPersistentRateLimit(acctRateKey);
+    if (acctLimit.blocked) {
+      return NextResponse.json({
+        success: true,
+        message:
+          "Ikiwa akaunti ipo kwenye mfumo, ombi lako limepokelewa na tiketi ya msaada imefunguliwa.",
+      });
+    }
+    await recordPersistentFailedAttempt(acctRateKey, 3, 30);
 
     await withSystemDb(async (client) => {
       const userRes = await client.query<{

@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedSession, getClientIp, isRoleAllowed } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { withTenantDb } from "@/lib/db";
+import { safeNonNegativeInt, safeNonNegativeNumber, sanitizeText } from "@/lib/validate";
 
 export async function POST(req: NextRequest) {
   try {
@@ -15,11 +16,11 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json().catch(() => null);
-    const name = String(body?.name || "").trim();
-    const location = String(body?.location || "").trim();
-    const manager = String(body?.manager || session.name).trim();
-    const stockValue = Math.max(0, Number(body?.stockValue) || 0);
-    const totalItems = Math.max(0, Math.floor(Number(body?.totalItems) || 0));
+    const name = sanitizeText(body?.name, 120);
+    const location = sanitizeText(body?.location, 150);
+    const manager = sanitizeText(body?.manager || session.name, 120) || session.name;
+    const stockValue = safeNonNegativeNumber(body?.stockValue, 0);
+    const totalItems = safeNonNegativeInt(body?.totalItems, 0);
 
     if (!name) {
       return NextResponse.json({ error: "Jina la ghala linahitajika." }, { status: 400 });

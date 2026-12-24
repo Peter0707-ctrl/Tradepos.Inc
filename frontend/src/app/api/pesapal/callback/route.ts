@@ -21,28 +21,43 @@ export async function GET(req: NextRequest) {
     if (trackingId && isDatabaseConfigured()) {
       const gatewayCfg = getPaymentGatewayConfig();
       if (gatewayCfg) {
-        const gwStatus = await queryGatewayTransactionStatus(gatewayCfg, trackingId);
-        await withSystemDb(async (client) => {
-          const payQ = await client.query<{ id: string; amount: number }>(
-            `SELECT id, amount FROM subscription_payments
-             WHERE order_tracking_id = $1 OR merchant_reference = $2
-             LIMIT 1 FOR UPDATE`,
+        const known = await withSystemDb(async (client) => {
+          const payQ = await client.query<{ id: string; amount: number; status: string }>(
+            `SELECT id, amount, status FROM subscription_payments
+             WHERE order_tracking_id = $1 OR ($2 <> '' AND merchant_reference = $2)
+             LIMIT 1`,
             [trackingId, merchantRef]
           );
-          const row = payQ.rows[0];
-          if (row && gwStatus.statusCode === 1 && gwStatus.amount >= Number(row.amount)) {
-            await activateVerifiedSubscription(client, {
-              paymentId: row.id,
-              confirmationCode: gwStatus.confirmationCode || trackingId,
-              gatewayStatusCode: gwStatus.statusCode,
-              paymentMethodLabel: "Approved Payment Channel",
-              ipAddress: getClientIp(req),
-            });
-            finalState = "completed";
-          } else if (gwStatus.statusCode === 2 || gwStatus.statusCode === 3) {
-            finalState = "failed";
-          }
+          return payQ.rows[0] || null;
         });
+
+        if (known?.status === "COMPLETED") {
+          finalState = "completed";
+        } else if (known) {
+          const gwStatus = await queryGatewayTransactionStatus(gatewayCfg, trackingId);
+          await withSystemDb(async (client) => {
+            const payQ = await client.query<{ id: string; amount: number; status: string }>(
+              `SELECT id, amount, status FROM subscription_payments
+               WHERE id = $1 LIMIT 1 FOR UPDATE`,
+              [known.id]
+            );
+            const row = payQ.rows[0];
+            if (row && row.status !== "COMPLETED" && gwStatus.statusCode === 1 && gwStatus.amount >= Number(row.amount)) {
+              await activateVerifiedSubscription(client, {
+                paymentId: row.id,
+                confirmationCode: gwStatus.confirmationCode || trackingId,
+                gatewayStatusCode: gwStatus.statusCode,
+                paymentMethodLabel: "Approved Payment Channel",
+                ipAddress: getClientIp(req),
+              });
+              finalState = "completed";
+            } else if (row?.status === "COMPLETED") {
+              finalState = "completed";
+            } else if (gwStatus.statusCode === 2 || gwStatus.statusCode === 3) {
+              finalState = "failed";
+            }
+          });
+        }
       }
     }
   } catch {

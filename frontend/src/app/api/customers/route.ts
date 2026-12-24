@@ -4,6 +4,7 @@ import { getAuthenticatedSession, getClientIp } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { withTenantDb } from "@/lib/db";
 import { getEatDateStr } from "@/lib/timezone";
+import { safeNonNegativeNumber, sanitizeText } from "@/lib/validate";
 
 export async function POST(req: NextRequest) {
   try {
@@ -13,8 +14,8 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json().catch(() => null);
-    const name = String(body?.name || "").trim();
-    const phone = String(body?.phone || "").trim();
+    const name = sanitizeText(body?.name, 140);
+    const phone = sanitizeText(body?.phone, 40);
     if (!name || !phone) {
       return NextResponse.json(
         { error: "Jina na namba ya simu ya mteja vinahitajika." },
@@ -24,8 +25,8 @@ export async function POST(req: NextRequest) {
 
     const tenantId = session.effectiveTenantId;
     const id = `cust-${randomUUID().slice(0, 12)}`;
-    const debtBalance = Math.max(0, Number(body?.debtBalance) || 0);
-    const totalSpent = Math.max(0, Number(body?.totalSpent) || 0);
+    const debtBalance = safeNonNegativeNumber(body?.debtBalance, 0);
+    const totalSpent = safeNonNegativeNumber(body?.totalSpent, 0);
 
     await withTenantDb(tenantId, async (client) => {
       await client.query(
@@ -86,8 +87,8 @@ export async function PATCH(req: NextRequest) {
     const body = await req.json().catch(() => null);
     const customerId = String(body?.customerId || "").trim();
     const action = String(body?.action || "");
-    const amount = Math.max(0, Number(body?.amount) || 0);
-    const paymentMethod = String(body?.paymentMethod || "CASH").toUpperCase();
+    const amount = safeNonNegativeNumber(body?.amount, 0);
+    const paymentMethod = String(body?.paymentMethod || "CASH").toUpperCase().slice(0, 32);
 
     if (!customerId || amount <= 0) {
       return NextResponse.json({ error: "Taarifa za mteja au kiasi si sahihi." }, { status: 400 });

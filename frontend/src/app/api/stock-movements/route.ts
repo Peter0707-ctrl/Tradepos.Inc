@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedSession, getClientIp, isRoleAllowed } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { withTenantDb } from "@/lib/db";
+import { safeNonNegativeNumber, safePositiveInt, sanitizeText } from "@/lib/validate";
 
 const STOCK_ROLES = ["OWNER", "MANAGER", "STOREKEEPER", "ACCOUNTANT", "SUPER_ADMIN"] as const;
 
@@ -19,9 +20,9 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => null);
     const productId = String(body?.productId || "").trim();
     const type = body?.type === "OUT" ? "OUT" : "IN";
-    const quantity = Math.floor(Number(body?.quantity) || 0);
-    const reason = String(body?.reason || "ADJUSTMENT").trim();
-    const notes = body?.notes ? String(body.notes).trim() : null;
+    const quantity = safePositiveInt(body?.quantity, 0, 1_000_000);
+    const reason = sanitizeText(body?.reason || "ADJUSTMENT", 80) || "ADJUSTMENT";
+    const notes = body?.notes ? sanitizeText(body.notes, 500) : null;
 
     if (!productId || quantity <= 0) {
       return NextResponse.json(
@@ -65,8 +66,8 @@ export async function POST(req: NextRequest) {
       ]);
 
       const unitCost =
-        body?.unitCost !== undefined && Number(body.unitCost) >= 0
-          ? Number(body.unitCost)
+        body?.unitCost !== undefined
+          ? safeNonNegativeNumber(body.unitCost, Number(prod.buying_price || 0))
           : Number(prod.buying_price || 0);
       const totalValue = quantity * unitCost;
       const movId = `mov-${randomUUID().slice(0, 12)}`;

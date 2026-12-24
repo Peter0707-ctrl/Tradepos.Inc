@@ -4,6 +4,7 @@ import { getAuthenticatedSession, getClientIp, isRoleAllowed } from "@/lib/auth"
 import { recordAuditLog } from "@/lib/audit";
 import { withTenantDb } from "@/lib/db";
 import { buildEatIsoTimestamp, getEatDateStr } from "@/lib/timezone";
+import { safeNonNegativeInt, safeNonNegativeNumber, sanitizeText } from "@/lib/validate";
 
 export async function POST(req: NextRequest) {
   try {
@@ -15,12 +16,13 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => null);
     const tenantId = session.effectiveTenantId;
     const id = `rep-${randomUUID().slice(0, 12)}`;
-    const reportDate = String(body?.date || getEatDateStr(0));
+    const reportDate = String(body?.date || getEatDateStr(0)).slice(0, 10);
     const submittedAt = buildEatIsoTimestamp(reportDate);
-    const branchName = String(body?.branchName || "Main Branch");
-    const actualCashCounted = Math.max(0, Number(body?.actualCashCounted) || 0);
-    const expectedCash = Math.max(0, Number(body?.expectedCash) || 0);
-    const variance = Number(body?.variance ?? actualCashCounted - expectedCash);
+    const branchName = sanitizeText(body?.branchName || "Main Branch", 100) || "Main Branch";
+    const actualCashCounted = safeNonNegativeNumber(body?.actualCashCounted, 0);
+    const expectedCash = safeNonNegativeNumber(body?.expectedCash, 0);
+    const varianceRaw = body?.variance !== undefined ? Number(body.variance) : actualCashCounted - expectedCash;
+    const variance = Number.isFinite(varianceRaw) ? varianceRaw : actualCashCounted - expectedCash;
 
     await withTenantDb(tenantId, async (client) => {
       await client.query(
@@ -41,23 +43,23 @@ export async function POST(req: NextRequest) {
           id,
           tenantId,
           branchName,
-          String(body?.submittedBy || session.name),
-          String(body?.staffRole || session.role),
+          sanitizeText(body?.submittedBy || session.name, 120),
+          sanitizeText(body?.staffRole || session.role, 32),
           submittedAt,
           reportDate,
-          Math.max(0, Number(body?.totalSales) || 0),
-          Math.max(0, Number(body?.cashSales) || 0),
-          Math.max(0, Number(body?.mobileSales) || 0),
-          Math.max(0, Number(body?.creditSales) || 0),
-          Math.max(0, Number(body?.totalExpenses) || 0),
+          safeNonNegativeNumber(body?.totalSales, 0),
+          safeNonNegativeNumber(body?.cashSales, 0),
+          safeNonNegativeNumber(body?.mobileSales, 0),
+          safeNonNegativeNumber(body?.creditSales, 0),
+          safeNonNegativeNumber(body?.totalExpenses, 0),
           expectedCash,
           actualCashCounted,
           variance,
-          Math.max(0, Math.floor(Number(body?.totalUnitsSold) || 0)),
-          JSON.stringify(Array.isArray(body?.soldItems) ? body.soldItems : []),
-          JSON.stringify(Array.isArray(body?.dailyExpenses) ? body.dailyExpenses : []),
+          safeNonNegativeInt(body?.totalUnitsSold, 0),
+          JSON.stringify(Array.isArray(body?.soldItems) ? body.soldItems.slice(0, 500) : []),
+          JSON.stringify(Array.isArray(body?.dailyExpenses) ? body.dailyExpenses.slice(0, 500) : []),
           JSON.stringify(body?.remainingStockSummary || {}),
-          body?.notes ? String(body.notes) : null,
+          body?.notes ? sanitizeText(body.notes, 1000) : null,
         ]
       );
 

@@ -14,8 +14,14 @@ import { recordAuditLog } from "@/lib/audit";
 import { isDatabaseConfigured, withSystemDb } from "@/lib/db";
 import { resolveSecret } from "@/lib/secretVault";
 
-// Constant-time dummy work when user isn't found
-const DUMMY_HASH = hashSecret("tradepos-dummy-timing-guard-2026");
+// Precompute async timing-equalization hash without blocking module import
+let cachedDummyHash: string | null = null;
+async function getDummyHash(): Promise<string> {
+  if (!cachedDummyHash) {
+    cachedDummyHash = await hashSecret("tradepos-dummy-timing-guard-2026");
+  }
+  return cachedDummyHash;
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -30,6 +36,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (identifier.length > 200 || password.length > 256) {
+      return NextResponse.json(
+        { error: "Barua pepe/namba ya simu au nenosiri si sahihi." },
+        { status: 400 }
+      );
+    }
+
     const clientIp = getClientIp(req);
     const userAgent = req.headers.get("user-agent") || "unknown";
     const normalizedId = identifier.toLowerCase();
@@ -37,12 +50,30 @@ export async function POST(req: NextRequest) {
     const adminEmail = resolveSecret("ADMIN_EMAIL");
     const adminHash = resolveSecret("ADMIN_PASSWORD_HASH");
 
+    // Global IP spray protection across all login endpoints
+    const ipRateKey = `login:ip:${clientIp}`;
+    const ipLimit = await checkPersistentRateLimit(ipRateKey);
+    if (ipLimit.blocked) {
+      const mins = Math.max(1, Math.ceil(ipLimit.retryAfterSeconds / 60));
+      return NextResponse.json(
+        {
+          error: `Majaribio mengi yasiyo sahihi kutoka anwani hii. Tafadhali subiri dakika ${mins}.`,
+        },
+        { status: 429 }
+      );
+    }
+
     // 1. Check Super Admin authentication strictly via server env configuration
     if (adminEmail && adminHash && normalizedId === adminEmail.toLowerCase()) {
       const rateKey = `login:admin:${clientIp}`;
-      const limit = await checkPersistentRateLimit(rateKey);
-      if (limit.blocked) {
-        const mins = Math.max(1, Math.ceil(limit.retryAfterSeconds / 60));
+      const adminAcctKey = `login:admin_acct`;
+      const [limit, acctLimit] = await Promise.all([
+        checkPersistentRateLimit(rateKey),
+        checkPersistentRateLimit(adminAcctKey),
+      ]);
+      if (limit.blocked || acctLimit.blocked) {
+        const secs = Math.max(limit.retryAfterSeconds, acctLimit.retryAfterSeconds);
+        const mins = Math.max(1, Math.ceil(secs / 60));
         return NextResponse.json(
           {
             error: `Majaribio mengi yasiyo sahihi. Tafadhali subiri dakika ${mins}.`,
@@ -51,8 +82,12 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      if (!verifySecretHash(password, adminHash)) {
-        const res = await recordPersistentFailedAttempt(rateKey, 5, 15);
+      if (!(await verifySecretHash(password, adminHash))) {
+        const [res] = await Promise.all([
+          recordPersistentFailedAttempt(rateKey, 5, 15),
+          recordPersistentFailedAttempt(adminAcctKey, 10, 30),
+          recordPersistentFailedAttempt(ipRateKey, 25, 20),
+        ]);
         return NextResponse.json(
           {
             error: res.blocked
@@ -63,7 +98,11 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      await clearPersistentAttempts(rateKey);
+      await Promise.all([
+        clearPersistentAttempts(rateKey),
+        clearPersistentAttempts(adminAcctKey),
+        clearPersistentAttempts(ipRateKey),
+      ]);
 
       if (isDatabaseConfigured()) {
         const cookieVal = await createServerSession({
@@ -116,9 +155,14 @@ export async function POST(req: NextRequest) {
     }
 
     const rateKey = `login:user:${clientIp}:${normalizedId.slice(0, 64)}`;
-    const limit = await checkPersistentRateLimit(rateKey);
-    if (limit.blocked) {
-      const mins = Math.max(1, Math.ceil(limit.retryAfterSeconds / 60));
+    const acctKey = `login:acct:${normalizedId.slice(0, 64)}`;
+    const [limit, acctLimit] = await Promise.all([
+      checkPersistentRateLimit(rateKey),
+      checkPersistentRateLimit(acctKey),
+    ]);
+    if (limit.blocked || acctLimit.blocked) {
+      const secs = Math.max(limit.retryAfterSeconds, acctLimit.retryAfterSeconds);
+      const mins = Math.max(1, Math.ceil(secs / 60));
       return NextResponse.json(
         {
           error: `Majaribio mengi yasiyo sahihi. Tafadhali subiri dakika ${mins}.`,
@@ -153,7 +197,7 @@ export async function POST(req: NextRequest) {
 
     let matchedUser: (typeof candidateUsers)[number] | null = null;
     for (const candidate of candidateUsers) {
-      if (verifySecretHash(password, candidate.password_hash)) {
+      if (await verifySecretHash(password, candidate.password_hash)) {
         matchedUser = candidate;
         break;
       }
@@ -162,9 +206,13 @@ export async function POST(req: NextRequest) {
     if (!matchedUser) {
       // Equalize timing if no candidate row existed
       if (candidateUsers.length === 0) {
-        verifySecretHash(password, DUMMY_HASH);
+        await verifySecretHash(password, await getDummyHash());
       }
-      const res = await recordPersistentFailedAttempt(rateKey, 5, 15);
+      const [res] = await Promise.all([
+        recordPersistentFailedAttempt(rateKey, 5, 15),
+        recordPersistentFailedAttempt(acctKey, 12, 20),
+        recordPersistentFailedAttempt(ipRateKey, 25, 20),
+      ]);
       return NextResponse.json(
         {
           error: res.blocked
@@ -185,7 +233,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    await clearPersistentAttempts(rateKey);
+    await Promise.all([
+      clearPersistentAttempts(rateKey),
+      clearPersistentAttempts(acctKey),
+    ]);
 
     const safeRole: AppRole =
       matchedUser.role === "SUPER_ADMIN" ? "OWNER" : matchedUser.role;

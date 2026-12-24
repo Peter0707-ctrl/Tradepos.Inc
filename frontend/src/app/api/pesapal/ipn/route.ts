@@ -21,19 +21,39 @@ async function processIpnNotification(
     return NextResponse.json({ status: 200, message: "Not configured" });
   }
 
+  // Check local pending transaction FIRST to prevent unauthenticated outbound gateway DoS
+  const paymentRow = await withSystemDb(async (client) => {
+    const payQ = await client.query<{ id: string; amount: number; status: string }>(
+      `SELECT id, amount, status FROM subscription_payments
+       WHERE order_tracking_id = $1
+          OR ($2 <> '' AND merchant_reference = $2)
+       LIMIT 1`,
+      [orderTrackingId, orderMerchantReference]
+    );
+    return payQ.rows[0] || null;
+  });
+
+  if (!paymentRow || paymentRow.status === "COMPLETED") {
+    return NextResponse.json({
+      orderNotificationType: "IPNCHANGE",
+      orderTrackingId,
+      orderMerchantReference,
+      status: 200,
+    });
+  }
+
   // Always verify status directly with upstream gateway — never trust incoming payload alone
   const gwStatus = await queryGatewayTransactionStatus(gatewayCfg, orderTrackingId);
 
   await withSystemDb(async (client) => {
     const payQ = await client.query<{ id: string; amount: number; status: string }>(
       `SELECT id, amount, status FROM subscription_payments
-       WHERE order_tracking_id = $1 OR merchant_reference = $2
-       LIMIT 1 FOR UPDATE`,
-      [orderTrackingId, orderMerchantReference]
+       WHERE id = $1 LIMIT 1 FOR UPDATE`,
+      [paymentRow.id]
     );
 
     const row = payQ.rows[0];
-    if (!row) return;
+    if (!row || row.status === "COMPLETED") return;
 
     if (gwStatus.statusCode === 1 && gwStatus.amount >= Number(row.amount)) {
       await activateVerifiedSubscription(client, {

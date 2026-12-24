@@ -3,6 +3,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedSession, getClientIp, isRoleAllowed } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { withTenantDb } from "@/lib/db";
+import {
+  safeImageUrl,
+  safeNonNegativeInt,
+  safeNonNegativeNumber,
+  sanitizeText,
+} from "@/lib/validate";
 
 const MANAGE_ROLES = ["OWNER", "MANAGER", "STOREKEEPER", "ACCOUNTANT", "SUPER_ADMIN"] as const;
 
@@ -17,7 +23,7 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json().catch(() => null);
-    const name = String(body?.name || "").trim();
+    const name = sanitizeText(body?.name, 160);
     if (!name) {
       return NextResponse.json({ error: "Jina la bidhaa linahitajika." }, { status: 400 });
     }
@@ -25,20 +31,20 @@ export async function POST(req: NextRequest) {
     const tenantId = session.effectiveTenantId;
     const branchId = String(body?.branchId || session.branchId || "").trim() || null;
     const id = `prod-${randomUUID().slice(0, 12)}`;
-    const sku = String(body?.sku || `SKU-${Date.now().toString().slice(-6)}`).trim();
-    const barcode = String(body?.barcode || "").trim();
-    const category = String(body?.category || "General").trim();
-    const brand = String(body?.brand || "").trim();
-    const buyingPrice = Math.max(0, Number(body?.buyingPrice) || 0);
-    const sellingPrice = Math.max(0, Number(body?.sellingPrice) || 0);
-    const wholesalePrice = Math.max(0, Number(body?.wholesalePrice) || 0);
-    const stockQuantity = Math.max(0, Math.floor(Number(body?.stockQuantity) || 0));
-    const minStock = Math.max(0, Math.floor(Number(body?.minStock) || 5));
-    const maxStock = Math.max(minStock, Math.floor(Number(body?.maxStock) || 100));
-    const unit = String(body?.unit || "Pcs").trim();
-    const supplierId = body?.supplierId ? String(body.supplierId) : null;
-    const expiryDate = body?.expiryDate ? String(body.expiryDate) : null;
-    const imageUrl = body?.image ? String(body.image) : null;
+    const sku = sanitizeText(body?.sku || `SKU-${Date.now().toString().slice(-6)}`, 80);
+    const barcode = sanitizeText(body?.barcode, 80);
+    const category = sanitizeText(body?.category || "General", 80) || "General";
+    const brand = sanitizeText(body?.brand, 80);
+    const buyingPrice = safeNonNegativeNumber(body?.buyingPrice, 0);
+    const sellingPrice = safeNonNegativeNumber(body?.sellingPrice, 0);
+    const wholesalePrice = safeNonNegativeNumber(body?.wholesalePrice, 0);
+    const stockQuantity = safeNonNegativeInt(body?.stockQuantity, 0);
+    const minStock = safeNonNegativeInt(body?.minStock, 5);
+    const maxStock = Math.max(minStock, safeNonNegativeInt(body?.maxStock, 100));
+    const unit = sanitizeText(body?.unit || "Pcs", 30) || "Pcs";
+    const supplierId = body?.supplierId ? sanitizeText(body.supplierId, 80) : null;
+    const expiryDate = body?.expiryDate ? sanitizeText(body.expiryDate, 40) : null;
+    const imageUrl = body?.image ? safeImageUrl(body.image, tenantId) : null;
 
     await withTenantDb(tenantId, async (client) => {
       let validBranchId = branchId;
@@ -211,20 +217,20 @@ export async function PATCH(req: NextRequest) {
            image_url = COALESCE($14, image_url)
          WHERE id = $15 AND tenant_id = $16`,
         [
-          body?.name !== undefined ? String(body.name) : null,
-          body?.sku !== undefined ? String(body.sku) : null,
-          body?.barcode !== undefined ? String(body.barcode) : null,
-          body?.category !== undefined ? String(body.category) : null,
-          body?.brand !== undefined ? String(body.brand) : null,
-          body?.buyingPrice !== undefined ? Math.max(0, Number(body.buyingPrice) || 0) : null,
-          body?.sellingPrice !== undefined ? Math.max(0, Number(body.sellingPrice) || 0) : null,
-          body?.wholesalePrice !== undefined ? Math.max(0, Number(body.wholesalePrice) || 0) : null,
-          body?.stockQuantity !== undefined ? Math.max(0, Math.floor(Number(body.stockQuantity) || 0)) : null,
-          body?.minStock !== undefined ? Math.max(0, Math.floor(Number(body.minStock) || 0)) : null,
-          body?.maxStock !== undefined ? Math.max(0, Math.floor(Number(body.maxStock) || 0)) : null,
-          body?.unit !== undefined ? String(body.unit) : null,
-          body?.expiryDate !== undefined ? String(body.expiryDate) : null,
-          body?.image !== undefined ? String(body.image) : null,
+          body?.name !== undefined ? sanitizeText(body.name, 160) : null,
+          body?.sku !== undefined ? sanitizeText(body.sku, 80) : null,
+          body?.barcode !== undefined ? sanitizeText(body.barcode, 80) : null,
+          body?.category !== undefined ? sanitizeText(body.category, 80) : null,
+          body?.brand !== undefined ? sanitizeText(body.brand, 80) : null,
+          body?.buyingPrice !== undefined ? safeNonNegativeNumber(body.buyingPrice, 0) : null,
+          body?.sellingPrice !== undefined ? safeNonNegativeNumber(body.sellingPrice, 0) : null,
+          body?.wholesalePrice !== undefined ? safeNonNegativeNumber(body.wholesalePrice, 0) : null,
+          body?.stockQuantity !== undefined ? safeNonNegativeInt(body.stockQuantity, 0) : null,
+          body?.minStock !== undefined ? safeNonNegativeInt(body.minStock, 0) : null,
+          body?.maxStock !== undefined ? safeNonNegativeInt(body.maxStock, 0) : null,
+          body?.unit !== undefined ? sanitizeText(body.unit, 30) : null,
+          body?.expiryDate !== undefined ? sanitizeText(body.expiryDate, 40) : null,
+          body?.image !== undefined ? (body.image === "" ? null : safeImageUrl(body.image, tenantId)) : null,
           id,
           tenantId,
         ]

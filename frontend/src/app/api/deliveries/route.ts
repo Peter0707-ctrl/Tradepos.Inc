@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedSession, getClientIp } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { withTenantDb } from "@/lib/db";
+import { safeNonNegativeNumber, safePositiveInt, sanitizeText } from "@/lib/validate";
 
 export async function POST(req: NextRequest) {
   try {
@@ -12,15 +13,15 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json().catch(() => null);
-    const customerName = String(body?.customerName || "").trim();
-    const phone = String(body?.phone || "").trim();
-    const address = String(body?.address || "").trim();
-    const itemsRaw = Array.isArray(body?.items) ? body.items : [];
-    const deliveryFee = Math.max(0, Number(body?.deliveryFee) || 0);
-    const driverName = body?.driverName ? String(body.driverName).trim() : null;
-    const driverPhone = body?.driverPhone ? String(body.driverPhone).trim() : null;
-    const packedBy = body?.packedBy ? String(body.packedBy).trim() : null;
-    const issueNotes = body?.issueNotes ? String(body.issueNotes).trim() : null;
+    const customerName = sanitizeText(body?.customerName, 140);
+    const phone = sanitizeText(body?.phone, 40);
+    const address = sanitizeText(body?.address, 250);
+    const itemsRaw = Array.isArray(body?.items) ? body.items.slice(0, 100) : [];
+    const deliveryFee = safeNonNegativeNumber(body?.deliveryFee, 0);
+    const driverName = body?.driverName ? sanitizeText(body.driverName, 120) : null;
+    const driverPhone = body?.driverPhone ? sanitizeText(body.driverPhone, 40) : null;
+    const packedBy = body?.packedBy ? sanitizeText(body.packedBy, 120) : null;
+    const issueNotes = body?.issueNotes ? sanitizeText(body.issueNotes, 500) : null;
 
     if (!customerName || !phone || !address || itemsRaw.length === 0) {
       return NextResponse.json(
@@ -31,12 +32,12 @@ export async function POST(req: NextRequest) {
 
     const tenantId = session.effectiveTenantId;
     const items = itemsRaw.map((i: { productName?: string; quantity?: number; price?: number }) => ({
-      productName: String(i?.productName || "Item").trim(),
-      quantity: Math.max(1, Math.floor(Number(i?.quantity) || 1)),
-      price: Math.max(0, Number(i?.price) || 0),
+      productName: sanitizeText(i?.productName || "Item", 160) || "Item",
+      quantity: safePositiveInt(i?.quantity, 1, 100_000),
+      price: safeNonNegativeNumber(i?.price, 0),
     }));
     const itemsTotal = items.reduce((sum: number, it: { quantity: number; price: number }) => sum + it.quantity * it.price, 0);
-    const total = Number(body?.total) > 0 ? Number(body.total) : itemsTotal + deliveryFee;
+    const total = safeNonNegativeNumber(body?.total, 0) > 0 ? safeNonNegativeNumber(body?.total, itemsTotal + deliveryFee) : itemsTotal + deliveryFee;
 
     const orderId = `ord-${randomUUID().slice(0, 12)}`;
     const deliveryId = `del-${randomUUID().slice(0, 12)}`;
