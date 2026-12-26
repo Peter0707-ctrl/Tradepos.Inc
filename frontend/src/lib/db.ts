@@ -83,6 +83,7 @@ export async function ensureDatabaseSchema(): Promise<void> {
       await client.query(
         "DELETE FROM rate_limit_hits WHERE updated_at < NOW() - INTERVAL '2 days'"
       );
+      await client.query("DELETE FROM idempotency_keys WHERE expires_at < NOW()");
       globalForDb.__tradeposSchemaReady = true;
     } catch (err) {
       globalForDb.__tradeposSchemaPromise = undefined;

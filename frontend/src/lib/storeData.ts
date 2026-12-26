@@ -15,6 +15,7 @@ import type {
   PurchaseOrder,
   Sale,
   StockMovement,
+  StockTransfer,
   Supplier,
   SupportTicket,
   Warehouse,
@@ -34,6 +35,7 @@ export interface TenantBootstrapPayload {
   onlineOrders: OnlineOrder[];
   deliveries: DeliveryItem[];
   warehouses: Warehouse[];
+  transfers: StockTransfer[];
   cashRegister: CashRegister;
   notifications: AppNotification[];
   auditLogs: AuditLog[];
@@ -748,6 +750,76 @@ export async function loadTenantBootstrapData(
     approvedAt: r.approved_at || undefined,
   }));
 
+  const transferRows = (
+    await client.query<{
+      id: string;
+      tenant_id: string;
+      transfer_number: string;
+      from_branch_id: string;
+      to_branch_id: string;
+      from_branch_name: string;
+      to_branch_name: string;
+      status: StockTransfer["status"];
+      notes: string | null;
+      requested_by: string;
+      received_by: string | null;
+      created_at: Date;
+      received_at: Date | null;
+    }>(
+      `SELECT id, tenant_id, transfer_number, from_branch_id, to_branch_id,
+              from_branch_name, to_branch_name, status, notes, requested_by,
+              received_by, created_at, received_at
+       FROM stock_transfers WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 100`,
+      [tenantId]
+    )
+  ).rows;
+
+  const transferIds = transferRows.map((t) => t.id);
+  const transferItemsById = new Map<string, StockTransfer["items"]>();
+  if (transferIds.length > 0) {
+    const tItemsRes = await client.query<{
+      transfer_id: string;
+      product_id: string;
+      product_name: string;
+      sku: string;
+      quantity: number;
+      unit_cost: number;
+    }>(
+      `SELECT transfer_id, product_id, product_name, sku, quantity, unit_cost
+       FROM stock_transfer_items
+       WHERE tenant_id = $1 AND transfer_id = ANY($2)`,
+      [tenantId, transferIds]
+    );
+    for (const item of tItemsRes.rows) {
+      const list = transferItemsById.get(item.transfer_id) || [];
+      list.push({
+        productId: item.product_id,
+        productName: item.product_name,
+        sku: item.sku,
+        quantity: Number(item.quantity),
+        unitCost: Number(item.unit_cost),
+      });
+      transferItemsById.set(item.transfer_id, list);
+    }
+  }
+
+  const transfers: StockTransfer[] = transferRows.map((t) => ({
+    id: t.id,
+    tenantId: t.tenant_id,
+    transferNumber: t.transfer_number,
+    fromBranchId: t.from_branch_id,
+    toBranchId: t.to_branch_id,
+    fromBranchName: t.from_branch_name,
+    toBranchName: t.to_branch_name,
+    status: t.status,
+    notes: t.notes || undefined,
+    requestedBy: t.requested_by,
+    receivedBy: t.received_by || undefined,
+    items: transferItemsById.get(t.id) || [],
+    createdAt: t.created_at instanceof Date ? t.created_at.toISOString() : String(t.created_at),
+    receivedAt: t.received_at instanceof Date ? t.received_at.toISOString() : undefined,
+  }));
+
   return {
     business,
     branches,
@@ -760,6 +832,7 @@ export async function loadTenantBootstrapData(
     onlineOrders,
     deliveries,
     warehouses,
+    transfers,
     cashRegister,
     notifications,
     auditLogs,

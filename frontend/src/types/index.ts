@@ -300,4 +300,30 @@ export interface DailyShiftReport {
   approvedAt?: string;
 }
 
+export interface StockTransferItem {
+  productId: string;
+  productName: string;
+  sku: string;
+  quantity: number;
+  unitCost: number;
+}
+
+export interface StockTransfer {
+  id: string;
+  tenantId: string;
+  transferNumber: string;
+  fromBranchId: string;
+  toBranchId: string;
+  fromBranchName: string;
+  toBranchName: string;
+  status: 'IN_TRANSIT' | 'RECEIVED' | 'CANCELLED';
+  notes?: string;
+  requestedBy: string;
+  receivedBy?: string;
+  items: StockTransferItem[];
+  createdAt: string;
+  receivedAt?: string;
+}
+
+
 

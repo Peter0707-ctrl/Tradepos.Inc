@@ -66,23 +66,75 @@ export async function POST(req: NextRequest) {
         `SELECT name, currency FROM businesses WHERE id = $1`,
         [session.effectiveTenantId]
       );
-      const salesQ = await client.query<{ rev: number }>(
-        `SELECT COALESCE(SUM(total), 0)::float8 AS rev FROM sales WHERE tenant_id = $1 AND status = 'COMPLETED'`,
+      const salesQ = await client.query<{ rev: number; vat: number }>(
+        `SELECT COALESCE(SUM(total), 0)::float8 AS rev,
+                COALESCE(SUM(tax), 0)::float8 AS vat
+         FROM sales WHERE tenant_id = $1 AND status = 'COMPLETED'`,
         [session.effectiveTenantId]
       );
-      const stockQ = await client.query<{ total_cnt: number; low_cnt: number }>(
+      const expQ = await client.query<{ exp: number }>(
+        `SELECT COALESCE(SUM(amount), 0)::float8 AS exp FROM expenses WHERE tenant_id = $1`,
+        [session.effectiveTenantId]
+      );
+      const stockQ = await client.query<{ total_cnt: number; low_cnt: number; low_names: string[] | null }>(
         `SELECT COUNT(*)::int AS total_cnt,
-                COUNT(*) FILTER (WHERE stock_quantity <= min_stock)::int AS low_cnt
+                COUNT(*) FILTER (WHERE stock_quantity <= min_stock)::int AS low_cnt,
+                ARRAY(
+                  SELECT name FROM products
+                  WHERE tenant_id = $1 AND COALESCE(is_deleted, FALSE) = FALSE AND stock_quantity <= min_stock
+                  ORDER BY stock_quantity ASC LIMIT 15
+                ) AS low_names
          FROM products WHERE tenant_id = $1 AND COALESCE(is_deleted, FALSE) = FALSE`,
         [session.effectiveTenantId]
       );
       return {
         business: bizQ.rows[0],
         totalRevenue: salesQ.rows[0]?.rev || 0,
+        vatTotal: salesQ.rows[0]?.vat || 0,
+        expensesTotal: expQ.rows[0]?.exp || 0,
         productCount: stockQ.rows[0]?.total_cnt || 0,
         lowStockCount: stockQ.rows[0]?.low_cnt || 0,
+        lowStockItems: stockQ.rows[0]?.low_names || [],
       };
     });
+
+    const aiServiceUrl = process.env.AI_SERVICE_URL?.trim().replace(/\/+$/, "");
+    const aiServiceKey = process.env.AI_SERVICE_API_KEY?.trim();
+    if (aiServiceUrl && (aiServiceUrl.startsWith("http://") || aiServiceUrl.startsWith("https://"))) {
+      try {
+        const res = await fetch(`${aiServiceUrl}/api/ai/ask`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Tenant-Id": session.effectiveTenantId,
+            ...(aiServiceKey ? { "X-API-Key": aiServiceKey } : {}),
+          },
+          signal: AbortSignal.timeout(8_000),
+          body: JSON.stringify({
+            query: message,
+            tenant_id: session.effectiveTenantId,
+            sales_total: dbSummary.totalRevenue,
+            vat_total: dbSummary.vatTotal,
+            products_count: dbSummary.productCount,
+            low_stock_items: dbSummary.lowStockItems,
+            expenses_total: dbSummary.expensesTotal,
+            language,
+          }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { answer?: string };
+          if (data.answer) {
+            return NextResponse.json({
+              reply: data.answer,
+              response: data.answer,
+              source: "assistant",
+            });
+          }
+        }
+      } catch {
+        // Fallback gracefully without exposing internal service topology
+      }
+    }
 
     const upstreamUrl = process.env.COPETRA_API_URL?.trim();
     if (upstreamUrl && upstreamUrl.startsWith("https://")) {

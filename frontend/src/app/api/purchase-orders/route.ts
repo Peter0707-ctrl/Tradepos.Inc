@@ -3,6 +3,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedSession, getClientIp, isRoleAllowed } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { withTenantDb } from "@/lib/db";
+import {
+  extractIdempotencyKey,
+  hashIdempotencyPayload,
+  lookupIdempotencyRecord,
+  nextSequentialNumber,
+  saveIdempotencyRecord,
+} from "@/lib/erp";
 import { getEatDateStr } from "@/lib/timezone";
 import { safeNonNegativeNumber, safePositiveInt, sanitizeText } from "@/lib/validate";
 
@@ -45,9 +52,23 @@ export async function POST(req: NextRequest) {
     const paidAmount = Math.min(totalAmount, safeNonNegativeNumber(body?.paidAmount, 0));
     const tenantId = session.effectiveTenantId;
     const poId = `po-${randomUUID().slice(0, 12)}`;
-    const orderNumber = `PO-${Math.floor(100000 + Math.random() * 900000)}`;
+    const idempotencyKey = extractIdempotencyKey(req, body);
+    const reqHash = hashIdempotencyPayload(body);
 
     const created = await withTenantDb(tenantId, async (client) => {
+      if (idempotencyKey) {
+        const cached = await lookupIdempotencyRecord(
+          client,
+          tenantId,
+          idempotencyKey,
+          "POST:/api/purchase-orders",
+          reqHash
+        );
+        if (cached.hit) {
+          return { replayed: true as const, status: cached.statusCode, payload: cached.responseJson };
+        }
+      }
+
       const supQ = await client.query<{ name: string }>(
         `SELECT name FROM suppliers WHERE id = $1 AND tenant_id = $2`,
         [supplierId, tenantId]
@@ -56,6 +77,7 @@ export async function POST(req: NextRequest) {
         return null;
       }
       const supplierName = supQ.rows[0].name;
+      const orderNumber = await nextSequentialNumber(client, tenantId, "PO", dueDate);
 
       await client.query(
         `INSERT INTO purchase_orders (
@@ -83,7 +105,7 @@ export async function POST(req: NextRequest) {
         ipAddress: getClientIp(req),
       });
 
-      return {
+      const poObj = {
         id: poId,
         tenantId,
         supplierId,
@@ -96,10 +118,26 @@ export async function POST(req: NextRequest) {
         dueDate,
         createdAt: new Date().toISOString(),
       };
+
+      if (idempotencyKey) {
+        await saveIdempotencyRecord(client, {
+          tenantId,
+          idempotencyKey,
+          routeKey: "POST:/api/purchase-orders",
+          requestHash: reqHash,
+          statusCode: 201,
+          responseJson: { success: true, purchaseOrder: poObj },
+        });
+      }
+
+      return poObj;
     });
 
     if (!created) {
       return NextResponse.json({ error: "Msambazaji hakupatikana." }, { status: 404 });
+    }
+    if ("replayed" in created) {
+      return NextResponse.json(created.payload, { status: created.status });
     }
     return NextResponse.json({ success: true, purchaseOrder: created }, { status: 201 });
   } catch {

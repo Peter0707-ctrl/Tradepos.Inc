@@ -1,5 +1,6 @@
 export interface OfflineMutation {
   id: string;
+  idempotencyKey: string;
   url: string;
   method: "POST" | "PATCH";
   body: Record<string, unknown>;
@@ -7,6 +8,13 @@ export interface OfflineMutation {
 }
 
 export const OFFLINE_QUEUE_KEY = "tradepos_offline_queue_v2";
+
+export function generateIdempotencyKey(prefix = "idem"): string {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return `${prefix}-${globalThis.crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 export function readOfflineQueue(): OfflineMutation[] {
   if (typeof window === "undefined") return [];

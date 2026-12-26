@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { useApp } from "@/context/AppContext";
+import { computeTaxBreakdown } from "@/lib/erp";
 import {
   Search,
   Barcode,
@@ -38,6 +39,7 @@ export const PosTerminal: React.FC = () => {
     "CASH" | "MPESA" | "AIRTEL_MONEY" | "MIXX" | "HALOPESA" | "CARD" | "CREDIT"
   >("CASH");
   const [amountPaidInput, setAmountPaidInput] = useState<string>("");
+  const [applyTax, setApplyTax] = useState<boolean>(false);
   const [completedSale, setCompletedSale] = useState<Sale | null>(null);
 
   // Extract categories
@@ -124,14 +126,16 @@ export const PosTerminal: React.FC = () => {
     setQuickNotes("");
   };
 
-  // Filter products
+  // Filter products scoped to the active branch (plus unallocated items on main)
   const filteredProducts = products.filter((p) => {
+    const matchesBranch =
+      !currentBranch || !p.branchId || p.branchId === currentBranch.id;
     const matchesCat = selectedCategory === "All" || p.category === selectedCategory;
     const matchesQuery =
       p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       p.barcode.includes(searchQuery) ||
       p.sku.toLowerCase().includes(searchQuery.toLowerCase());
-    return matchesCat && matchesQuery;
+    return matchesBranch && matchesCat && matchesQuery;
   });
 
   const addToCart = (product: Product) => {
@@ -194,14 +198,16 @@ export const PosTerminal: React.FC = () => {
 
   const clearCart = () => setCart([]);
 
-  // Subtotal calculations
+  // Subtotal & VAT calculations (authoritative tax breakdown)
   const subtotal = cart.reduce(
     (acc, item) => acc + item.product.sellingPrice * item.quantity,
     0
   );
   const discountTotal = cart.reduce((acc, item) => acc + item.discount, 0);
-  const taxTotal = 0;
-  const total = Math.max(0, subtotal - discountTotal + taxTotal);
+  const configuredTaxRate = Number(business?.taxRate ?? 18);
+  const taxCalc = computeTaxBreakdown(subtotal, discountTotal, configuredTaxRate, applyTax);
+  const taxTotal = taxCalc.tax;
+  const total = taxCalc.total;
 
   const parsedPaid = parseFloat(amountPaidInput) || (paymentMethod === "CREDIT" ? 0 : total);
   const changeDue = Math.max(0, parsedPaid - total);
@@ -229,6 +235,7 @@ export const PosTerminal: React.FC = () => {
       customerName: selectedCustomer !== "Walk-in Customer" ? selectedCustomer : undefined,
       cashierName: user?.name || "Cashier",
       status: "COMPLETED",
+      applyTax,
     });
 
     setCompletedSale(sale);
@@ -666,6 +673,19 @@ export const PosTerminal: React.FC = () => {
                 <span className="font-bold">TZS {subtotal.toLocaleString()}</span>
               </div>
 
+              <div className="flex items-center justify-between text-xs text-[#52644a]">
+                <label className="flex items-center gap-1.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={applyTax}
+                    onChange={(e) => setApplyTax(e.target.checked)}
+                    className="rounded border-[#9cc952] text-[#28470c]"
+                  />
+                  <span>VAT ({configuredTaxRate}%):</span>
+                </label>
+                <span className="font-bold">TZS {taxTotal.toLocaleString()}</span>
+              </div>
+
               <div className="flex justify-between text-sm font-black text-[#172909] pt-1 border-t border-[#e5edd8]">
                 <span>{t.pos.totalPayable}:</span>
                 <span className="text-base text-emerald-800">TZS {total.toLocaleString()}</span>
@@ -749,6 +769,12 @@ export const PosTerminal: React.FC = () => {
                   <span className="font-bold">TZS {it.total.toLocaleString()}</span>
                 </div>
               ))}
+              {completedSale.tax > 0 && (
+                <div className="flex justify-between text-xs text-[#5f7358]">
+                  <span>VAT:</span>
+                  <span className="font-bold">TZS {completedSale.tax.toLocaleString()}</span>
+                </div>
+              )}
               <div className="flex justify-between pt-2 border-t font-black text-sm text-[#182a0b]">
                 <span>{language === "sw" ? "Jumla" : "Total"} ({completedSale.paymentMethod}):</span>
                 <span>TZS {completedSale.total.toLocaleString()}</span>
@@ -765,7 +791,7 @@ export const PosTerminal: React.FC = () => {
               {/* WhatsApp Receipt Button */}
               <a
                 href={`https://wa.me/${completedSale.customerPhone?.replace(/\D/g, '') || ''}?text=${encodeURIComponent(
-                  `*TRADEPOS RECEIPT*\nRisiti No: ${completedSale.saleNumber}\nTarehe: ${new Date(completedSale.createdAt).toLocaleString()}\nJumla: TZS ${completedSale.total.toLocaleString()}\nNjia ya Malipo: ${completedSale.paymentMethod}\nAsante kwa kununua nasi!`
+                  `*${(business?.name || "CRESTPOS").toUpperCase()} RECEIPT*\nRisiti No: ${completedSale.saleNumber}\nTarehe: ${new Date(completedSale.createdAt).toLocaleString()}\nSubtotal: TZS ${completedSale.subtotal.toLocaleString()}${completedSale.tax > 0 ? `\nVAT: TZS ${completedSale.tax.toLocaleString()}` : ""}\nJumla: TZS ${completedSale.total.toLocaleString()}\nNjia ya Malipo: ${completedSale.paymentMethod}\nAsante kwa kununua nasi!`
                 )}`}
                 target="_blank"
                 rel="noreferrer"

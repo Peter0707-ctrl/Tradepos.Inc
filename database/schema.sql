@@ -416,3 +416,61 @@ CREATE INDEX IF NOT EXISTS idx_sales_tenant_branch_created ON sales(tenant_id, b
 CREATE INDEX IF NOT EXISTS idx_products_tenant_branch ON products(tenant_id, branch_id);
 CREATE INDEX IF NOT EXISTS idx_expenses_tenant_date ON expenses(tenant_id, date DESC);
 
+-- 24. Monotonic Per-Tenant Fiscal & ERP Sequences
+CREATE TABLE IF NOT EXISTS tenant_sequences (
+    tenant_id VARCHAR(64) NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+    seq_key VARCHAR(64) NOT NULL,
+    last_value BIGINT NOT NULL DEFAULT 0,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (tenant_id, seq_key)
+);
+
+-- 25. API Write Idempotency Deduplication Keys
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+    tenant_id VARCHAR(64) NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+    idempotency_key VARCHAR(128) NOT NULL,
+    route_key VARCHAR(100) NOT NULL,
+    request_hash VARCHAR(64) NOT NULL,
+    status_code INT NOT NULL,
+    response_json JSONB NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT (CURRENT_TIMESTAMP + INTERVAL '24 hours'),
+    PRIMARY KEY (tenant_id, idempotency_key)
+);
+CREATE INDEX IF NOT EXISTS idx_idempotency_expires ON idempotency_keys(expires_at);
+
+-- 26. Inter-Branch & Warehouse Stock Transfers
+CREATE TABLE IF NOT EXISTS stock_transfers (
+    id VARCHAR(64) PRIMARY KEY,
+    tenant_id VARCHAR(64) NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+    transfer_number VARCHAR(64) NOT NULL,
+    from_branch_id VARCHAR(64) NOT NULL REFERENCES branches(id) ON DELETE RESTRICT,
+    to_branch_id VARCHAR(64) NOT NULL REFERENCES branches(id) ON DELETE RESTRICT,
+    from_branch_name VARCHAR(255) NOT NULL,
+    to_branch_name VARCHAR(255) NOT NULL,
+    status VARCHAR(32) NOT NULL DEFAULT 'IN_TRANSIT',
+    notes TEXT,
+    requested_by VARCHAR(255) NOT NULL,
+    received_by VARCHAR(255),
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    received_at TIMESTAMP WITH TIME ZONE,
+    CONSTRAINT uq_stock_transfers_tenant_num UNIQUE (tenant_id, transfer_number),
+    CONSTRAINT chk_stock_transfers_branches CHECK (from_branch_id <> to_branch_id)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_transfers_tenant_status ON stock_transfers(tenant_id, status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS stock_transfer_items (
+    id VARCHAR(64) PRIMARY KEY,
+    tenant_id VARCHAR(64) NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+    transfer_id VARCHAR(64) NOT NULL REFERENCES stock_transfers(id) ON DELETE CASCADE,
+    product_id VARCHAR(64) NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+    product_name VARCHAR(255) NOT NULL,
+    sku VARCHAR(100) NOT NULL,
+    quantity INT NOT NULL CHECK (quantity > 0),
+    unit_cost NUMERIC(12, 2) NOT NULL DEFAULT 0.00 CHECK (unit_cost >= 0)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_transfer_items_transfer ON stock_transfer_items(transfer_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_products_tenant_branch_sku
+    ON products (tenant_id, COALESCE(branch_id, ''), sku);
+

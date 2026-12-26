@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { Pool } from "pg";
 
@@ -28,14 +28,22 @@ async function main() {
   const repoRoot = path.resolve(process.cwd(), "..");
   const baseSchema = readFileSync(path.join(repoRoot, "database", "schema.sql"), "utf8");
   const hardeningSql = readFileSync(path.join(repoRoot, "database", "security_hardening.sql"), "utf8");
-  const mig0002 = readFileSync(
-    path.join(repoRoot, "database", "migrations", "0002_rate_limit_hits_and_indexes.sql"),
-    "utf8"
-  );
+  const migrationsDir = path.join(repoRoot, "database", "migrations");
+  const migrationFiles = readdirSync(migrationsDir)
+    .filter((f) => f.endsWith(".sql"))
+    .sort((a, b) => a.localeCompare(b));
 
   const migrations = [
-    { version: "0001_baseline_schema", desc: "Baseline schema and RLS policies", sql: `${baseSchema}\n${hardeningSql}` },
-    { version: "0002_rate_limit_hits_and_indexes", desc: "Rate limit hits table and composite indexes", sql: mig0002 },
+    {
+      version: "0001_baseline_schema",
+      desc: "Baseline schema and RLS policies",
+      sql: `${baseSchema}\n${hardeningSql}`,
+    },
+    ...migrationFiles.map((fileName) => ({
+      version: fileName.replace(/\.sql$/i, ""),
+      desc: `Migration ${fileName}`,
+      sql: readFileSync(path.join(migrationsDir, fileName), "utf8"),
+    })),
   ];
 
   const client = await pool.connect();

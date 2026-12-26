@@ -3,6 +3,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedSession, getClientIp } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { withTenantDb } from "@/lib/db";
+import {
+  computeTaxBreakdown,
+  extractIdempotencyKey,
+  hashIdempotencyPayload,
+  lookupIdempotencyRecord,
+  nextSequentialNumber,
+  saveIdempotencyRecord,
+} from "@/lib/erp";
 import { buildEatIsoTimestamp, getEatDateStr } from "@/lib/timezone";
 import { safeNonNegativeNumber, safePositiveInt, sanitizeText } from "@/lib/validate";
 
@@ -27,8 +35,26 @@ export async function POST(req: NextRequest) {
     const requestedDiscount = safeNonNegativeNumber(body?.discount, 0);
     const applyTax = Boolean(body?.applyTax);
     const businessDate = String(body?.businessDate || getEatDateStr(0)).slice(0, 10);
+    const idempotencyKey = extractIdempotencyKey(req, body);
+    const reqHash = hashIdempotencyPayload(body);
 
     const result = await withTenantDb(tenantId, async (client) => {
+      if (idempotencyKey) {
+        const cached = await lookupIdempotencyRecord(
+          client,
+          tenantId,
+          idempotencyKey,
+          "POST:/api/sales",
+          reqHash
+        );
+        if (cached.hit) {
+          return {
+            replayed: true as const,
+            status: cached.statusCode,
+            payload: cached.responseJson,
+          };
+        }
+      }
       const bizRes = await client.query<{ tax_rate: number }>(
         `SELECT tax_rate FROM businesses WHERE id = $1`,
         [tenantId]
@@ -115,17 +141,19 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      const discount = Math.min(subtotal, requestedDiscount);
-      const taxableAmount = Math.max(0, subtotal - discount);
-      const tax = applyTax && bizTaxRate > 0 ? Math.round((taxableAmount * bizTaxRate) / 100) : 0;
-      const total = Math.max(0, taxableAmount + tax);
+      const { discount, tax, total } = computeTaxBreakdown(
+        subtotal,
+        requestedDiscount,
+        bizTaxRate,
+        applyTax
+      );
       const paidRaw =
         body?.paidAmount !== undefined ? safeNonNegativeNumber(body.paidAmount, total) : total;
       const paidAmount = Math.min(total, paidRaw);
       const balance = Math.max(0, total - paidAmount);
 
       const saleId = `sale-${randomUUID().slice(0, 12)}`;
-      const saleNumber = `INV-${businessDate.replace(/-/g, "").slice(-6)}-${Math.floor(1000 + Math.random() * 9000)}`;
+      const saleNumber = await nextSequentialNumber(client, tenantId, "CREST", businessDate);
       const createdAtIso = buildEatIsoTimestamp(businessDate);
 
       let customerId: string | null = null;
@@ -266,36 +294,52 @@ export async function POST(req: NextRequest) {
         ipAddress: clientIp,
       });
 
+      const saleObj = {
+        id: saleId,
+        tenantId,
+        branchId,
+        saleNumber,
+        items: resolvedItems.map((i) => ({
+          productId: i.productId,
+          productName: i.productName,
+          quantity: i.quantity,
+          price: i.price,
+          total: i.total,
+        })),
+        subtotal,
+        tax,
+        discount,
+        total,
+        paidAmount,
+        balance,
+        paymentMethod,
+        customerName: customerName || undefined,
+        customerPhone: customerPhone || undefined,
+        cashierName: session.name,
+        createdAt: createdAtIso,
+        status: "COMPLETED" as const,
+      };
+
+      if (idempotencyKey) {
+        await saveIdempotencyRecord(client, {
+          tenantId,
+          idempotencyKey,
+          routeKey: "POST:/api/sales",
+          requestHash: reqHash,
+          statusCode: 201,
+          responseJson: { success: true, sale: saleObj },
+        });
+      }
+
       return {
         status: 201 as const,
-        sale: {
-          id: saleId,
-          tenantId,
-          branchId,
-          saleNumber,
-          items: resolvedItems.map((i) => ({
-            productId: i.productId,
-            productName: i.productName,
-            quantity: i.quantity,
-            price: i.price,
-            total: i.total,
-          })),
-          subtotal,
-          tax,
-          discount,
-          total,
-          paidAmount,
-          balance,
-          paymentMethod,
-          customerName: customerName || undefined,
-          customerPhone: customerPhone || undefined,
-          cashierName: session.name,
-          createdAt: createdAtIso,
-          status: "COMPLETED" as const,
-        },
+        sale: saleObj,
       };
     });
 
+    if ("replayed" in result) {
+      return NextResponse.json(result.payload, { status: result.status });
+    }
     if ("error" in result) {
       return NextResponse.json({ error: result.error }, { status: result.status });
     }

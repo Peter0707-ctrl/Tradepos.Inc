@@ -8,12 +8,15 @@ import {
   Plus,
   ArrowRightLeft,
   MapPin,
+  CheckCircle2,
+  XCircle,
 } from "lucide-react";
 
 export const MultiBranchWarehouseModule: React.FC = () => {
   const {
     business,
     warehouses,
+    transfers,
     products,
     sales,
     expenses,
@@ -22,17 +25,23 @@ export const MultiBranchWarehouseModule: React.FC = () => {
     setCurrentBranch,
     addBranch,
     addWarehouse,
-    recordStockMovement,
+    createStockTransfer,
+    receiveStockTransfer,
+    cancelStockTransfer,
     user,
   } = useApp();
-  const [activeTab, setActiveTab] = useState<"branches" | "warehouses">("branches");
+  const [activeTab, setActiveTab] = useState<"branches" | "warehouses" | "transfers">("branches");
   const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
   const [isAddBranchOpen, setIsAddBranchOpen] = useState(false);
   const [isAddWarehouseOpen, setIsAddWarehouseOpen] = useState(false);
 
+  const branchesList = business?.branches || [];
+  const [fromBranchId, setFromBranchId] = useState(currentBranch?.id || branchesList[0]?.id || "");
+  const [toBranchId, setToBranchId] = useState(branchesList[1]?.id || "");
   const [transferProduct, setTransferProduct] = useState(products[0]?.id || "");
   const [transferQty, setTransferQty] = useState("1");
-  const [targetBranch, setTargetBranch] = useState("");
+  const [transferNotes, setTransferNotes] = useState("");
+  const [busyTransferId, setBusyTransferId] = useState<string | null>(null);
 
   // Add Branch form state
   const [newBranchName, setNewBranchName] = useState("");
@@ -44,23 +53,33 @@ export const MultiBranchWarehouseModule: React.FC = () => {
   const [newWhLocation, setNewWhLocation] = useState("");
   const [newWhManager, setNewWhManager] = useState("");
 
-  const handleTransfer = (e: React.FormEvent) => {
+  const sourceProducts = products.filter(
+    (p) => !fromBranchId || !p.branchId || p.branchId === fromBranchId
+  );
+
+  const handleTransfer = async (e: React.FormEvent) => {
     e.preventDefault();
-    const prod = products.find((p) => p.id === transferProduct) || products[0];
+    const prod = sourceProducts.find((p) => p.id === transferProduct) || sourceProducts[0];
     const qty = Number(transferQty) || 0;
-    if (!prod || qty <= 0) return;
-    recordStockMovement({
-      branchId: currentBranch?.id || "",
-      productId: prod.id,
-      productName: prod.name,
-      type: "OUT",
-      quantity: qty,
-      reason: `Transferred to ${targetBranch || "Destination Branch"}`,
-      unitCost: prod.buyingPrice,
-      totalValue: qty * prod.buyingPrice,
-      recordedBy: user?.name || "Owner",
+    const effectiveFrom = fromBranchId || currentBranch?.id || branchesList[0]?.id || "";
+    const effectiveTo =
+      toBranchId || branchesList.find((b) => b.id !== effectiveFrom)?.id || "";
+    if (!prod || qty <= 0 || !effectiveFrom || !effectiveTo || effectiveFrom === effectiveTo) {
+      return;
+    }
+
+    const ok = await createStockTransfer({
+      fromBranchId: effectiveFrom,
+      toBranchId: effectiveTo,
+      items: [{ productId: prod.id, quantity: qty }],
+      notes: transferNotes.trim() || undefined,
     });
-    setIsTransferModalOpen(false);
+    if (ok) {
+      setIsTransferModalOpen(false);
+      setTransferQty("1");
+      setTransferNotes("");
+      setActiveTab("transfers");
+    }
   };
 
   const handleCreateBranch = (e: React.FormEvent) => {
@@ -91,31 +110,37 @@ export const MultiBranchWarehouseModule: React.FC = () => {
     setIsAddWarehouseOpen(false);
   };
 
-  const branchesList = business?.branches || [];
   const validSales = sales.filter((s) => s.status !== "REFUNDED");
-  const totalSalesAll = validSales.reduce((a, b) => a + b.total, 0);
-  const totalProfitAll = validSales.reduce((a, s) => {
-    const saleProfit = s.items.reduce((iAcc, item) => {
-      const prod = products.find(
-        (p) => p.id === item.productId || p.name.toLowerCase() === item.productName.toLowerCase()
-      );
-      const unitCost = prod && prod.buyingPrice > 0 ? prod.buyingPrice : 0;
-      return iAcc + (item.price - unitCost) * item.quantity;
-    }, 0);
-    return a + saleProfit;
-  }, 0);
-  const totalExpensesAll = expenses.reduce((a, b) => a + b.amount, 0);
-  const totalStockUnits = products.reduce((a, b) => a + b.stockQuantity, 0);
 
   const branchMetrics = branchesList.map((br) => {
-    const isCurrentOrMain = currentBranch ? currentBranch.id === br.id : br.isMain;
     const branchStaffCount = employees.filter(
       (emp) => emp.branch === br.name || (br.isMain && !emp.branch)
     ).length;
-    const branchSalesVal = isCurrentOrMain ? totalSalesAll : 0;
-    const branchExpVal = isCurrentOrMain ? totalExpensesAll : 0;
-    const branchProfitVal = isCurrentOrMain ? totalProfitAll - totalExpensesAll : 0;
-    const branchStockVal = isCurrentOrMain ? totalStockUnits : 0;
+
+    const brSales = validSales.filter(
+      (s) => s.branchId === br.id || (!s.branchId && br.isMain)
+    );
+    const brExpenses = expenses.filter(
+      (e) => e.branchId === br.id || (!e.branchId && br.isMain)
+    );
+    const brProducts = products.filter(
+      (p) => p.branchId === br.id || (!p.branchId && br.isMain)
+    );
+
+    const branchSalesVal = brSales.reduce((a, b) => a + b.total, 0);
+    const branchProfitBeforeExp = brSales.reduce((a, s) => {
+      const saleProfit = s.items.reduce((iAcc, item) => {
+        const prod = products.find(
+          (p) => p.id === item.productId || p.name.toLowerCase() === item.productName.toLowerCase()
+        );
+        const unitCost = prod && prod.buyingPrice > 0 ? prod.buyingPrice : 0;
+        return iAcc + (item.price - unitCost) * item.quantity;
+      }, 0);
+      return a + saleProfit;
+    }, 0);
+    const branchExpVal = brExpenses.reduce((a, b) => a + b.amount, 0);
+    const branchProfitVal = branchProfitBeforeExp - branchExpVal;
+    const branchStockVal = brProducts.reduce((a, b) => a + b.stockQuantity, 0);
 
     return {
       id: br.id,
@@ -147,6 +172,9 @@ export const MultiBranchWarehouseModule: React.FC = () => {
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => {
+              const origin = currentBranch?.id || branchesList[0]?.id || "";
+              setFromBranchId(origin);
+              setToBranchId(branchesList.find((b) => b.id !== origin)?.id || "");
               if (products.length > 0 && !transferProduct) {
                 setTransferProduct(products[0].id);
               }
@@ -195,6 +223,16 @@ export const MultiBranchWarehouseModule: React.FC = () => {
           }`}
         >
           Central Warehouses &amp; Transit Depots ({warehouses.length})
+        </button>
+        <button
+          onClick={() => setActiveTab("transfers")}
+          className={`px-4 py-2 rounded-xl text-xs font-black transition ${
+            activeTab === "transfers"
+              ? "bg-[#E1FFAC] text-[#162A08] border border-[#9EDE31] shadow-xs"
+              : "bg-white text-[#4A613E] border border-[#D5E5C4]"
+          }`}
+        >
+          Stock Transfers ({transfers.length})
         </button>
       </div>
 
@@ -273,6 +311,87 @@ export const MultiBranchWarehouseModule: React.FC = () => {
                     {currentBranch?.id === b.id ? "Active Branch" : "Switch Context"}
                   </button>
                 </div>
+              </div>
+            ))}
+          </div>
+        )
+      ) : activeTab === "transfers" ? (
+        transfers.length === 0 ? (
+          <div className="flex-1 flex flex-col items-center justify-center bg-white rounded-2xl border border-[#D8E6CC] p-8 text-center">
+            <ArrowRightLeft className="w-10 h-10 text-[#607853] mb-2" />
+            <p className="text-sm font-black text-[#162709]">Hakuna Uhamisho wa Mzigo Bado</p>
+            <p className="text-xs text-[#526848] mt-1 mb-4">
+              Bonyeza &quot;Inter-Branch Stock Transfer&quot; kutuma bidhaa kutoka tawi moja kwenda jingine kwa ufuatiliaji wa moja kwa moja.
+            </p>
+          </div>
+        ) : (
+          <div className="flex-1 overflow-y-auto space-y-3">
+            {transfers.map((tr) => (
+              <div
+                key={tr.id}
+                className="p-4 rounded-2xl bg-white border border-[#D8E6CC] shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono font-black text-[#162709]">{tr.transferNumber}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                        tr.status === "RECEIVED"
+                          ? "bg-emerald-100 text-emerald-800"
+                          : tr.status === "CANCELLED"
+                          ? "bg-rose-100 text-rose-800"
+                          : "bg-amber-100 text-amber-900"
+                      }`}
+                    >
+                      {tr.status}
+                    </span>
+                  </div>
+                  <p className="font-bold text-[#2D451D]">
+                    {tr.fromBranchName} → {tr.toBranchName}
+                  </p>
+                  <p className="text-[#566E49]">
+                    {tr.items.map((it) => `${it.productName} × ${it.quantity}`).join(", ")}
+                  </p>
+                  <p className="text-[11px] text-[#6A815D]">
+                    Requested by {tr.requestedBy}
+                    {tr.receivedBy ? ` • Received by ${tr.receivedBy}` : ""}
+                  </p>
+                </div>
+
+                {tr.status === "IN_TRANSIT" && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      disabled={busyTransferId === tr.id}
+                      onClick={async () => {
+                        setBusyTransferId(tr.id);
+                        try {
+                          await receiveStockTransfer(tr.id);
+                        } finally {
+                          setBusyTransferId(null);
+                        }
+                      }}
+                      className="px-3.5 py-2 rounded-xl neu-btn text-xs font-bold flex items-center gap-1 disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Receive Stock</span>
+                    </button>
+                    <button
+                      disabled={busyTransferId === tr.id}
+                      onClick={async () => {
+                        setBusyTransferId(tr.id);
+                        try {
+                          await cancelStockTransfer(tr.id);
+                        } finally {
+                          setBusyTransferId(null);
+                        }
+                      }}
+                      className="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 text-xs font-bold flex items-center gap-1 disabled:opacity-50"
+                    >
+                      <XCircle className="w-3.5 h-3.5" />
+                      <span>Cancel</span>
+                    </button>
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -452,6 +571,40 @@ export const MultiBranchWarehouseModule: React.FC = () => {
           <div className="w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border-2 border-[#BFE973]">
             <h3 className="text-base font-black text-[#162709] mb-4">Inter-Branch Stock Transfer</h3>
             <form onSubmit={handleTransfer} className="space-y-3.5 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-[#324925] mb-1">Source Branch</label>
+                  <select
+                    value={fromBranchId}
+                    onChange={(e) => setFromBranchId(e.target.value)}
+                    className="w-full py-2 px-3 rounded-xl neu-input text-xs"
+                  >
+                    {branchesList.map((br) => (
+                      <option key={br.id} value={br.id}>
+                        {br.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-[#324925] mb-1">Destination Branch</label>
+                  <select
+                    value={toBranchId}
+                    onChange={(e) => setToBranchId(e.target.value)}
+                    className="w-full py-2 px-3 rounded-xl neu-input text-xs"
+                  >
+                    {branchesList
+                      .filter((br) => br.id !== fromBranchId)
+                      .map((br) => (
+                        <option key={br.id} value={br.id}>
+                          {br.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              </div>
+
               <div>
                 <label className="block font-bold text-[#324925] mb-1">Select Product</label>
                 <select
@@ -459,10 +612,10 @@ export const MultiBranchWarehouseModule: React.FC = () => {
                   onChange={(e) => setTransferProduct(e.target.value)}
                   className="w-full py-2 px-3 rounded-xl neu-input text-xs"
                 >
-                  {products.length === 0 ? (
-                    <option value="">No products in stock</option>
+                  {sourceProducts.length === 0 ? (
+                    <option value="">No products in source branch</option>
                   ) : (
-                    products.map((p) => (
+                    sourceProducts.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name} (Available: {p.stockQuantity})
                       </option>
@@ -484,13 +637,12 @@ export const MultiBranchWarehouseModule: React.FC = () => {
               </div>
 
               <div>
-                <label className="block font-bold text-[#324925] mb-1">Destination Branch / Warehouse</label>
+                <label className="block font-bold text-[#324925] mb-1">Transfer Notes (Optional)</label>
                 <input
                   type="text"
-                  required
-                  value={targetBranch}
-                  onChange={(e) => setTargetBranch(e.target.value)}
-                  placeholder={branchesList[1]?.name || warehouses[0]?.name || "Enter destination branch name"}
+                  value={transferNotes}
+                  onChange={(e) => setTransferNotes(e.target.value)}
+                  placeholder="e.g. Weekly replenishment batch"
                   className="w-full py-2 px-3 rounded-xl neu-input text-xs"
                 />
               </div>
@@ -505,10 +657,10 @@ export const MultiBranchWarehouseModule: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={products.length === 0}
+                  disabled={sourceProducts.length === 0 || branchesList.length < 2}
                   className="flex-1 py-2.5 rounded-xl neu-btn font-bold disabled:opacity-50"
                 >
-                  Confirm Transfer
+                  Dispatch Transfer
                 </button>
               </div>
             </form>

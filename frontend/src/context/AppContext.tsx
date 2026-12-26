@@ -17,6 +17,7 @@ import {
   PurchaseOrder,
   Sale,
   StockMovement,
+  StockTransfer,
   Supplier,
   SupportTicket,
   User,
@@ -24,6 +25,7 @@ import {
 } from "@/types";
 import { en, sw } from "@/locales/translations";
 import {
+  generateIdempotencyKey,
   OfflineMutation,
   readOfflineQueue,
   writeOfflineQueue,
@@ -90,6 +92,7 @@ interface AppContextType {
   onlineOrders: OnlineOrder[];
   deliveries: DeliveryItem[];
   warehouses: Warehouse[];
+  transfers: StockTransfer[];
   cashRegister: CashRegister;
   stockMovements: StockMovement[];
   employees: EmployeeAccount[];
@@ -156,6 +159,14 @@ interface AppContextType {
   ) => Sale;
   refundSale: (saleId: string) => void;
   recordStockMovement: (movement: Omit<StockMovement, "id" | "tenantId" | "createdAt">) => void;
+  createStockTransfer: (payload: {
+    fromBranchId: string;
+    toBranchId: string;
+    items: { productId: string; quantity: number }[];
+    notes?: string;
+  }) => Promise<boolean>;
+  receiveStockTransfer: (transferId: string) => Promise<boolean>;
+  cancelStockTransfer: (transferId: string) => Promise<boolean>;
   addExpense: (expense: Omit<Expense, "id" | "tenantId">) => void;
   addCustomer: (
     customer: Omit<Customer, "id" | "tenantId" | "totalSpent" | "debtBalance" | "loyaltyPoints"> & {
@@ -245,6 +256,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [onlineOrders, setOnlineOrders] = useState<OnlineOrder[]>([]);
   const [deliveries, setDeliveries] = useState<DeliveryItem[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
+  const [transfers, setTransfers] = useState<StockTransfer[]>([]);
   const [cashRegister, setCashRegister] = useState<CashRegister>(() => makeInitialCashRegister());
   const [stockMovements, setStockMovements] = useState<StockMovement[]>([]);
   const [employees, setEmployees] = useState<EmployeeAccount[]>([]);
@@ -318,6 +330,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setOnlineOrders([]);
     setDeliveries([]);
     setWarehouses([]);
+    setTransfers([]);
     setCashRegister(makeInitialCashRegister());
     setStockMovements([]);
     setEmployees([]);
@@ -390,6 +403,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             onlineOrders: OnlineOrder[];
             deliveries: DeliveryItem[];
             warehouses: Warehouse[];
+            transfers?: StockTransfer[];
             cashRegister: CashRegister;
             notifications: AppNotification[];
             auditLogs: AuditLog[];
@@ -442,6 +456,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setOnlineOrders(d.onlineOrders);
           setDeliveries(d.deliveries);
           setWarehouses(d.warehouses);
+          setTransfers(d.transfers || []);
           setCashRegister(d.cashRegister);
           setNotifications(d.notifications);
           setAuditLogs(d.auditLogs);
@@ -472,7 +487,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         const res = await fetch(item.url, {
           method: item.method,
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "Idempotency-Key": item.idempotencyKey || item.id,
+          },
           body: JSON.stringify(item.body),
         });
         if (!res.ok && res.status >= 500) {
@@ -535,12 +553,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       body: Record<string, unknown>,
       allowOfflineQueue = true
     ): Promise<Response | null> => {
+      const idempotencyKey = generateIdempotencyKey("req");
       if (isOffline) {
         if (allowOfflineQueue) {
           const next = [
             ...readOfflineQueue(),
             {
               id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              idempotencyKey,
               url,
               method,
               body,
@@ -555,7 +575,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         const res = await fetch(url, {
           method,
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "Idempotency-Key": idempotencyKey,
+          },
           body: JSON.stringify(body),
         });
         return res;
@@ -565,6 +588,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             ...readOfflineQueue(),
             {
               id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              idempotencyKey,
               url,
               method,
               body,
@@ -993,6 +1017,99 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           "SUCCESS"
         );
       });
+    },
+    [language, notifyCenter, refreshStoreData]
+  );
+
+  const createStockTransfer = useCallback(
+    async (payload: {
+      fromBranchId: string;
+      toBranchId: string;
+      items: { productId: string; quantity: number }[];
+      notes?: string;
+    }): Promise<boolean> => {
+      const res = await fetch("/api/transfers", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": generateIdempotencyKey("tr"),
+        },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        notifyCenter(
+          language === "sw" ? "Hitilafu ya Uhamisho" : "Transfer Error",
+          data.error || "Imeshindikana kutuma mzigo kwenda tawi jingine.",
+          "ERROR"
+        );
+        return false;
+      }
+      await refreshStoreData();
+      notifyCenter(
+        language === "sw" ? "Mzigo Umetumwa" : "Transfer Dispatched",
+        language === "sw"
+          ? "Stoo imepunguzwa kwenye tawi la mwanzo na uhamisho uko njiani."
+          : "Source inventory deducted and transfer is now in transit.",
+        "SUCCESS"
+      );
+      return true;
+    },
+    [language, notifyCenter, refreshStoreData]
+  );
+
+  const receiveStockTransfer = useCallback(
+    async (transferId: string): Promise<boolean> => {
+      const res = await fetch("/api/transfers", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": generateIdempotencyKey("tr-recv"),
+        },
+        body: JSON.stringify({ transferId, action: "receive" }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        notifyCenter("Transfer", data.error || "Imeshindikana kupokea uhamisho.", "ERROR");
+        return false;
+      }
+      await refreshStoreData();
+      notifyCenter(
+        language === "sw" ? "Mzigo Umepokelewa" : "Transfer Received",
+        language === "sw"
+          ? "Bidhaa zimeongezwa rasmi kwenye stoo ya tawi husika."
+          : "Inventory has been credited to the destination branch.",
+        "SUCCESS"
+      );
+      return true;
+    },
+    [language, notifyCenter, refreshStoreData]
+  );
+
+  const cancelStockTransfer = useCallback(
+    async (transferId: string): Promise<boolean> => {
+      const res = await fetch("/api/transfers", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": generateIdempotencyKey("tr-cancel"),
+        },
+        body: JSON.stringify({ transferId, action: "cancel" }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        notifyCenter("Transfer", data.error || "Imeshindikana kusitisha uhamisho.", "ERROR");
+        return false;
+      }
+      await refreshStoreData();
+      notifyCenter(
+        language === "sw" ? "Uhamisho Umesitishwa" : "Transfer Cancelled",
+        language === "sw"
+          ? "Bidhaa zimerejeshwa kwenye stoo ya tawi la awali."
+          : "Stock has been returned to the origin branch.",
+        "WARNING"
+      );
+      return true;
     },
     [language, notifyCenter, refreshStoreData]
   );
@@ -1608,6 +1725,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         onlineOrders,
         deliveries,
         warehouses,
+        transfers,
         cashRegister,
         stockMovements,
         employees: effectiveEmployees,
@@ -1650,6 +1768,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         processSale,
         refundSale,
         recordStockMovement,
+        createStockTransfer,
+        receiveStockTransfer,
+        cancelStockTransfer,
         addExpense,
         addCustomer,
         payCustomerDebt,
