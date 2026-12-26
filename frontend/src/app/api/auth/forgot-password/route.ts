@@ -1,8 +1,9 @@
 import { randomUUID } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { checkPersistentRateLimit, getClientIp, recordPersistentFailedAttempt } from "@/lib/auth";
+import { getClientIp } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { isDatabaseConfigured, withSystemDb } from "@/lib/db";
+import { checkWindowRateLimit } from "@/lib/rateLimit";
 import { verifyTurnstileToken } from "@/lib/turnstile";
 import { sanitizeText } from "@/lib/validate";
 
@@ -17,14 +18,16 @@ export async function POST(req: NextRequest) {
 
     const clientIp = getClientIp(req);
     const rateKey = `forgot:${clientIp}`;
-    const limit = await checkPersistentRateLimit(rateKey);
+    const limit = await checkWindowRateLimit(rateKey, 5, 15 * 60);
     if (limit.blocked) {
       return NextResponse.json(
         { error: "Maombi mengi mno. Tafadhali subiri dakika chache kabla ya kujaribu tena." },
-        { status: 429 }
+        {
+          status: 429,
+          headers: { "Retry-After": String(limit.retryAfterSeconds) },
+        }
       );
     }
-    await recordPersistentFailedAttempt(rateKey, 5, 15);
 
     const body = await req.json().catch(() => null);
     const turnstileOk = await verifyTurnstileToken({
@@ -50,7 +53,7 @@ export async function POST(req: NextRequest) {
     }
 
     const acctRateKey = `forgot:id:${identifier.slice(0, 64)}`;
-    const acctLimit = await checkPersistentRateLimit(acctRateKey);
+    const acctLimit = await checkWindowRateLimit(acctRateKey, 3, 30 * 60);
     if (acctLimit.blocked) {
       return NextResponse.json({
         success: true,
@@ -58,7 +61,6 @@ export async function POST(req: NextRequest) {
           "Ikiwa akaunti ipo kwenye mfumo, ombi lako limepokelewa na tiketi ya msaada imefunguliwa.",
       });
     }
-    await recordPersistentFailedAttempt(acctRateKey, 3, 30);
 
     await withSystemDb(async (client) => {
       const userRes = await client.query<{

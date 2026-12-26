@@ -169,7 +169,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode, onClose, onSu
       }
 
       // Initiate real server checkout for the newly created business
-      const res = await fetch("/api/pesapal/checkout", {
+      const res = await fetch("/api/billing/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

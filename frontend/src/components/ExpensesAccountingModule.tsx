@@ -173,7 +173,7 @@ export const ExpensesAccountingModule: React.FC = () => {
     if (!title.trim() || amt <= 0) return;
 
     addExpense({
-      branchId: currentBranch?.id || "br-01",
+      branchId: currentBranch?.id || "",
       title: title.trim(),
       description: title.trim(),
       category,

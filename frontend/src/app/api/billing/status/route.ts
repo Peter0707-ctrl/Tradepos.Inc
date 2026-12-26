@@ -5,7 +5,7 @@ import {
   activateVerifiedSubscription,
   getPaymentGatewayConfig,
   queryGatewayTransactionStatus,
-} from "@/lib/pesapal";
+} from "@/lib/paymentGateway";
 
 export const dynamic = "force-dynamic";
 

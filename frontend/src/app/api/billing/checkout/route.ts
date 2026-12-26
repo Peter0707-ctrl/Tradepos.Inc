@@ -7,8 +7,10 @@ import {
   fetchGatewayToken,
   getAuthoritativeAppUrl,
   getPaymentGatewayConfig,
-} from "@/lib/pesapal";
+} from "@/lib/paymentGateway";
+import { captureServerException } from "@/lib/observability";
 import { calculateAuthoritativeSubscriptionAmount } from "@/lib/pricing";
+import { checkWindowRateLimit } from "@/lib/rateLimit";
 
 export async function POST(req: NextRequest) {
   try {
@@ -26,6 +28,21 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => null);
     const tenantId = session.effectiveTenantId;
     const clientIp = getClientIp(req);
+
+    const checkoutLimit = await checkWindowRateLimit(
+      `checkout:${session.userId}:${clientIp}`,
+      20,
+      300
+    );
+    if (checkoutLimit.blocked) {
+      return NextResponse.json(
+        { error: "Umetuma maombi mengi ya malipo kwa muda mfupi. Tafadhali subiri kidogo." },
+        {
+          status: 429,
+          headers: { "Retry-After": String(checkoutLimit.retryAfterSeconds) },
+        }
+      );
+    }
 
     // Compute authoritative amount strictly on the server (never trust client amount!)
     const priced = calculateAuthoritativeSubscriptionAmount(
@@ -143,7 +160,7 @@ export async function POST(req: NextRequest) {
       currency: "TZS",
       amount: priced.amount,
       description: `CrestPOS ${priced.plan} Subscription (${priced.months} Month${priced.months > 1 ? "s" : ""})`,
-      callback_url: `${appUrl}/api/pesapal/callback`,
+      callback_url: `${appUrl}/api/billing/callback`,
       notification_id: gatewayCfg.ipnId,
       billing_address: {
         email_address: customerEmail || "support@crestpos.business",
@@ -214,7 +231,8 @@ export async function POST(req: NextRequest) {
       amount: priced.amount,
       redirectUrl: orderData.redirect_url,
     });
-  } catch {
+  } catch (err: unknown) {
+    await captureServerException(err, { route: "/api/billing/checkout" });
     return NextResponse.json(
       {
         error:

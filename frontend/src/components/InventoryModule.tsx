@@ -211,7 +211,7 @@ export const InventoryModule: React.FC = () => {
       if (movementType === "OUT" && movReason === "Mauzo ya Siku (Imeuzwa)") {
         const salePrice = enteredSell > 0 ? enteredSell : existingProd.sellingPrice;
         processSale({
-          branchId: currentBranch?.id || "br-01",
+          branchId: currentBranch?.id || "",
           items: [
             {
               productId: existingProd.id,
@@ -235,7 +235,7 @@ export const InventoryModule: React.FC = () => {
       } else {
         const cost = movementType === "IN" ? enteredCost : enteredSell;
         recordStockMovement({
-          branchId: currentBranch?.id || "br-01",
+          branchId: currentBranch?.id || "",
           productId: existingProd.id,
           productName: existingProd.name,
           type: movementType,
@@ -253,7 +253,7 @@ export const InventoryModule: React.FC = () => {
       }
     } else {
       const newProd = addProduct({
-        branchId: currentBranch?.id || "br-01",
+        branchId: currentBranch?.id || "",
         name: cleanName,
         sku: "ITEM-" + Math.floor(1000 + Math.random() * 9000),
         barcode: "",
@@ -270,7 +270,7 @@ export const InventoryModule: React.FC = () => {
 
       if (newProd) {
         recordStockMovement({
-          branchId: currentBranch?.id || "br-01",
+          branchId: currentBranch?.id || "",
           productId: newProd.id,
           productName: newProd.name,
           type: movementType,

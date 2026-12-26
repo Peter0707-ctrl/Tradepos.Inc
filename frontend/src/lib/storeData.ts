@@ -124,7 +124,7 @@ export async function loadTenantBootstrapData(
     branches,
   };
 
-  const activeBranchId = params.branchId || branches[0]?.id || "br-01";
+  const activeBranchId = params.branchId || branches[0]?.id || "";
   const isCashier = role === "CASHIER";
   const canViewFinance =
     role === "OWNER" ||
@@ -209,22 +209,27 @@ export async function loadTenantBootstrapData(
     [tenantId]
   );
 
-  const itemsRes = await client.query<{
-    sale_id: string;
-    product_id: string;
-    product_name: string;
-    quantity: number;
-    price: number;
-    total: number;
-  }>(
-    `SELECT si.sale_id, si.product_id,
-            COALESCE(NULLIF(si.product_name, ''), p.name, 'Product') AS product_name,
-            si.quantity, si.price, si.total
-     FROM sale_items si
-     LEFT JOIN products p ON p.id = si.product_id
-     WHERE si.tenant_id = $1`,
-    [tenantId]
-  );
+  const saleIds = salesRes.rows.map((s) => s.id);
+  const itemsRes =
+    saleIds.length > 0
+      ? await client.query<{
+          sale_id: string;
+          product_id: string;
+          product_name: string;
+          quantity: number;
+          price: number;
+          total: number;
+        }>(
+          `SELECT si.sale_id, si.product_id,
+                  COALESCE(NULLIF(si.product_name, ''), p.name, 'Product') AS product_name,
+                  si.quantity, si.price, si.total
+           FROM sale_items si
+           LEFT JOIN products p ON p.id = si.product_id
+           WHERE si.tenant_id = $1
+             AND si.sale_id = ANY($2)`,
+          [tenantId, saleIds]
+        )
+      : { rows: [] };
 
   const itemsBySale = new Map<string, Sale["items"]>();
   for (const it of itemsRes.rows) {

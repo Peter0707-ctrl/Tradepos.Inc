@@ -2,6 +2,10 @@
 
 import React, { useState } from "react";
 import { useApp } from "@/context/AppContext";
+import {
+  computeCashDrawerSummary,
+  computeSoldProductsBreakdown,
+} from "@/lib/shiftMetrics";
 import { getEatDateStr } from "@/lib/timezone";
 import {
   Wallet,
@@ -98,73 +102,21 @@ export const CashRegisterModule: React.FC = () => {
   };
 
   // Financial Breakdown by Payment Method (excluding refunded)
-  const validSales = sales.filter((s) => s.status !== "REFUNDED");
-  const totalSalesAll = validSales.reduce((a, b) => a + b.total, 0);
-  const totalCashSales = validSales
-    .filter((s) => s.paymentMethod === "CASH")
-    .reduce((a, b) => a + b.total, 0);
-  const totalMobileSales = validSales
-    .filter((s) => ["MPESA", "AIRTEL_MONEY", "MIXX", "HALOPESA"].includes(s.paymentMethod))
-    .reduce((a, b) => a + b.total, 0);
-  const totalCreditSales = validSales
-    .filter((s) => s.paymentMethod === "CREDIT")
-    .reduce((a, b) => a + b.total, 0);
-
-  const totalExpensesToday = expenses.reduce((a, b) => a + b.amount, 0);
-
-  // Automatic Daily Profit & Loss (Faida na Hasara ya Kila Siku) Calculation
-  const totalCogsToday = Math.round(
-    validSales.reduce((accSale, s) => {
-      const saleCost = s.items.reduce((accItem, it) => {
-        const matchedProd = products.find(
-          (p) => p.id === it.productId || p.name.toLowerCase() === it.productName.toLowerCase()
-        );
-        if (matchedProd && matchedProd.buyingPrice > 0) {
-          return accItem + matchedProd.buyingPrice * it.quantity;
-        }
-        return accItem;
-      }, 0);
-      return accSale + saleCost;
-    }, 0)
-  );
-  const grossProfitToday = totalSalesAll - totalCogsToday;
-  const netProfitToday = grossProfitToday - totalExpensesToday;
-
-  const expectedCash =
-    cashRegister.openingBalance +
-    (totalCashSales > 0 ? totalCashSales : cashRegister.cashSales) +
-    cashRegister.cashDeposits -
-    cashRegister.cashExpenses -
-    cashRegister.cashWithdrawals;
+  const {
+    validSales,
+    totalSalesAll,
+    totalCashSales,
+    totalMobileSales,
+    totalCreditSales,
+    totalExpensesToday,
+    totalCogsToday,
+    grossProfitToday,
+    netProfitToday,
+    expectedCash,
+  } = computeCashDrawerSummary(sales, expenses, products, cashRegister);
 
   // Breakdown of all Products Sold Today + Remaining Stock in Store
-  const soldProductsMap: {
-    [name: string]: { name: string; quantity: number; revenue: number; lastCashier: string; remainingInStore: number; unit: string };
-  } = {};
-  validSales.forEach((s) => {
-    s.items.forEach((item) => {
-      const matchedProd = products.find(
-        (p) => p.id === item.productId || p.name.toLowerCase() === item.productName.toLowerCase()
-      );
-      if (!soldProductsMap[item.productName]) {
-        soldProductsMap[item.productName] = {
-          name: item.productName,
-          quantity: 0,
-          revenue: 0,
-          lastCashier: s.cashierName || "Mhudumu",
-          remainingInStore: matchedProd ? matchedProd.stockQuantity : 0,
-          unit: matchedProd ? matchedProd.unit : "Pcs",
-        };
-      }
-      soldProductsMap[item.productName].quantity += item.quantity;
-      soldProductsMap[item.productName].revenue += item.total;
-      if (matchedProd) {
-        soldProductsMap[item.productName].remainingInStore = matchedProd.stockQuantity;
-      }
-    });
-  });
-  const soldProductsList = Object.values(soldProductsMap).sort((a, b) => b.quantity - a.quantity);
-  const totalUnitsSold = soldProductsList.reduce((a, b) => a + b.quantity, 0);
+  const { soldProductsList, totalUnitsSold } = computeSoldProductsBreakdown(validSales, products);
 
   // Remaining Stock Summary
   const totalUnitsRemainingInStore = products.reduce((a, b) => a + b.stockQuantity, 0);
@@ -209,7 +161,7 @@ export const CashRegisterModule: React.FC = () => {
 
     const total = qty * unitPrice;
     processSale({
-      branchId: currentBranch?.id || "br-01",
+      branchId: currentBranch?.id || "",
       items: [
         {
           productId: targetProdId,
@@ -243,7 +195,7 @@ export const CashRegisterModule: React.FC = () => {
     const amt = parseFloat(expAmount) || 0;
     if (amt <= 0 || !expDesc.trim()) return;
     addExpense({
-      branchId: currentBranch?.id || "br-01",
+      branchId: currentBranch?.id || "",
       category: expCategory,
       title: expDesc.trim(),
       description: `${expDesc.trim()} (Imerekodiwa na ${user?.name || "Mfanyakazi"})`,
@@ -272,7 +224,7 @@ export const CashRegisterModule: React.FC = () => {
 
     if (existingProd) {
       recordStockMovement({
-        branchId: currentBranch?.id || "br-01",
+        branchId: currentBranch?.id || "",
         productId: existingProd.id,
         productName: existingProd.name,
         type: "IN",
@@ -297,11 +249,11 @@ export const CashRegisterModule: React.FC = () => {
         minStock: 5,
         maxStock: 500,
         unit: "Pcs",
-        branchId: currentBranch?.id || "br-01",
+        branchId: currentBranch?.id || "",
       });
       if (created) {
         recordStockMovement({
-          branchId: currentBranch?.id || "br-01",
+          branchId: currentBranch?.id || "",
           productId: created.id,
           productName: created.name,
           type: "IN",

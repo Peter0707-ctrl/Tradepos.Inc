@@ -136,16 +136,28 @@ export const PosTerminal: React.FC = () => {
 
   const addToCart = (product: Product) => {
     if (product.stockQuantity <= 0) {
-      alert("This item is currently out of stock!");
+      notifyCenter(
+        language === "sw" ? "Bidhaa Imeisha Stoo" : "Out of Stock",
+        language === "sw" ? "Bidhaa hii imeisha kwa sasa." : "This item is currently out of stock!",
+        "WARNING"
+      );
+      return;
+    }
+    const existing = cart.find((item) => item.product.id === product.id);
+    if (existing && existing.quantity >= product.stockQuantity) {
+      notifyCenter(
+        language === "sw" ? "Kikomo cha Stoo" : "Stock Limit",
+        language === "sw"
+          ? `Huwezi kuzidisha idadi iliyopo stoo (${product.stockQuantity}).`
+          : `Cannot exceed available stock of ${product.stockQuantity} units!`,
+        "WARNING"
+      );
       return;
     }
     setCart((prev) => {
-      const existing = prev.find((item) => item.product.id === product.id);
-      if (existing) {
-        if (existing.quantity >= product.stockQuantity) {
-          alert(`Cannot exceed available stock of ${product.stockQuantity} units!`);
-          return prev;
-        }
+      const current = prev.find((item) => item.product.id === product.id);
+      if (current) {
+        if (current.quantity >= product.stockQuantity) return prev;
         return prev.map((item) =>
           item.product.id === product.id ? { ...item, quantity: item.quantity + 1 } : item
         );
@@ -155,15 +167,23 @@ export const PosTerminal: React.FC = () => {
   };
 
   const updateQuantity = (productId: string, delta: number) => {
+    const existing = cart.find((item) => item.product.id === productId);
+    if (existing && existing.quantity + delta > existing.product.stockQuantity) {
+      notifyCenter(
+        language === "sw" ? "Kikomo cha Stoo" : "Stock Limit",
+        language === "sw"
+          ? `Huwezi kuzidisha idadi iliyopo stoo (${existing.product.stockQuantity}).`
+          : `Cannot exceed available stock of ${existing.product.stockQuantity} units!`,
+        "WARNING"
+      );
+      return;
+    }
     setCart((prev) =>
       prev
         .map((item) => {
           if (item.product.id === productId) {
             const newQty = item.quantity + delta;
-            if (newQty > item.product.stockQuantity) {
-              alert(`Cannot exceed available stock of ${item.product.stockQuantity} units!`);
-              return item;
-            }
+            if (newQty > item.product.stockQuantity) return item;
             return newQty > 0 ? { ...item, quantity: newQty } : null;
           }
           return item;

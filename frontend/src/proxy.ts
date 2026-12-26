@@ -192,7 +192,7 @@ export function proxy(request: NextRequest) {
 
     const clientIp = getEdgeClientIp(request);
     const isHighRiskAuth = pathname.startsWith("/api/auth/") && pathname !== "/api/auth/me";
-    const isWebhook = pathname === "/api/pesapal/ipn";
+    const isWebhook = pathname === "/api/billing/ipn" || pathname === "/api/pesapal/ipn";
 
     if (isHighRiskAuth) {
       const retryAfter = isRateLimitedAtEdge(`auth:${clientIp}`, 25, 10_000);

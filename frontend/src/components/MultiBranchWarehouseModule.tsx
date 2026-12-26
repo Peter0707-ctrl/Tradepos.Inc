@@ -50,7 +50,7 @@ export const MultiBranchWarehouseModule: React.FC = () => {
     const qty = Number(transferQty) || 0;
     if (!prod || qty <= 0) return;
     recordStockMovement({
-      branchId: currentBranch?.id || "br-01",
+      branchId: currentBranch?.id || "",
       productId: prod.id,
       productName: prod.name,
       type: "OUT",

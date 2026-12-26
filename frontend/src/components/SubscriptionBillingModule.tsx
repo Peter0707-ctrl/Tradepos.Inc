@@ -2,6 +2,14 @@
 
 import React, { useState, useEffect, useCallback } from "react";
 import { useApp } from "@/context/AppContext";
+import {
+  computePlanEstimate,
+  detectCarrier,
+  type BillingCycle,
+  type CustomConfig,
+  type MobileCarrier,
+  type PlanType,
+} from "@/lib/billingCatalog";
 import { getEatDateStr } from "@/lib/timezone";
 import {
   CheckCircle2,
@@ -13,17 +21,6 @@ import {
   Smartphone,
   Lock,
 } from "lucide-react";
-
-type PlanType = "STARTER" | "PROFESSIONAL" | "BUSINESS" | "ENTERPRISE" | "CUSTOM";
-type BillingCycle = 1 | 6 | 12;
-type MobileCarrier = "mpesa" | "tigopesa" | "airtel" | "halopesa";
-
-interface CustomConfig {
-  branches: number;
-  traFiscalSync: boolean;
-  dedicatedDb: boolean;
-  staffTraining: boolean;
-}
 
 interface InvoiceRecord {
   invoice: string;
@@ -37,20 +34,6 @@ interface InvoiceRecord {
   payerPhone?: string;
   payerEmail?: string;
 }
-
-const detectCarrier = (phoneStr: string): MobileCarrier => {
-  const clean = phoneStr.replace(/\D/g, "");
-  let p = clean;
-  if (p.startsWith("255")) {
-    p = "0" + p.slice(3);
-  }
-  const prefix = p.substring(0, 3);
-  if (["074", "075", "076"].includes(prefix)) return "mpesa";
-  if (["071", "065", "067", "077"].includes(prefix)) return "tigopesa";
-  if (["078", "068", "069"].includes(prefix)) return "airtel";
-  if (["062", "061"].includes(prefix)) return "halopesa";
-  return "mpesa";
-};
 
 export const SubscriptionBillingModule: React.FC = () => {
   const { business, renewSubscription, auditLogs, language } = useApp();
@@ -99,7 +82,7 @@ export const SubscriptionBillingModule: React.FC = () => {
 
   useEffect(() => {
     let active = true;
-    fetch("/api/pesapal/status?list=1", { cache: "no-store" })
+    fetch("/api/billing/status?list=1", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { payments?: InvoiceRecord[] } | null) => {
         if (active && data && Array.isArray(data.payments)) {
@@ -117,45 +100,13 @@ export const SubscriptionBillingModule: React.FC = () => {
     };
   }, [business?.subscriptionStatus, business?.subscriptionPlan]);
 
-  // Price calculations
-  const calculatePlanMonthlyBase = (plan: PlanType): number => {
-    switch (plan) {
-      case "STARTER":
-        return 20000;
-      case "PROFESSIONAL":
-        return 50000;
-      case "BUSINESS":
-        return 75000;
-      case "ENTERPRISE":
-      case "CUSTOM": {
-        const baseBranches = 5;
-        const extraBranches = Math.max(0, customConfig.branches - baseBranches);
-        let monthly = 75000 + extraBranches * 15000;
-        if (customConfig.traFiscalSync) monthly += 25000;
-        if (customConfig.dedicatedDb) monthly += 25000;
-        return monthly;
-      }
-      default:
-        return 50000;
-    }
-  };
+  // Price calculations (shared with server pricing catalog)
+  const calculateTotal = (plan: PlanType, cycle: BillingCycle): number =>
+    computePlanEstimate(plan, cycle, customConfig).totalAmount;
 
-  const getDiscountPercent = (cycle: BillingCycle): number => {
-    if (cycle === 6) return 10;
-    if (cycle === 12) return 20;
-    return 0;
-  };
-
-  const calculateTotal = (plan: PlanType, cycle: BillingCycle): number => {
-    const base = calculatePlanMonthlyBase(plan);
-    const subtotal = base * cycle;
-    const discount = Math.round(subtotal * (getDiscountPercent(cycle) / 100));
-    const oneTime = (plan === "CUSTOM" || plan === "ENTERPRISE") && customConfig.staffTraining ? 100000 : 0;
-    return subtotal - discount + oneTime;
-  };
-
-  const finalTotal = calculateTotal(selectedPlan, billingCycle);
-  const vatAmount = Math.round(finalTotal * (18 / 118));
+  const estimate = computePlanEstimate(selectedPlan, billingCycle, customConfig);
+  const finalTotal = estimate.totalAmount;
+  const vatAmount = estimate.vatAmount;
 
   // Payment History (PostgreSQL records + verified audit logs)
   const paymentHistory: InvoiceRecord[] =
@@ -210,7 +161,7 @@ export const SubscriptionBillingModule: React.FC = () => {
     setGatewayNotice("");
 
     try {
-      const res = await fetch("/api/pesapal/checkout", {
+      const res = await fetch("/api/billing/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -302,7 +253,7 @@ export const SubscriptionBillingModule: React.FC = () => {
 
     try {
       const res = await fetch(
-        `/api/pesapal/status?orderTrackingId=${encodeURIComponent(currentTrackingId)}`
+        `/api/billing/status?orderTrackingId=${encodeURIComponent(currentTrackingId)}`
       );
       const statusData = (await res.json()) as {
         completed?: boolean;
@@ -343,7 +294,7 @@ export const SubscriptionBillingModule: React.FC = () => {
       if (currentTrackingId) {
         try {
           const res = await fetch(
-            `/api/pesapal/status?orderTrackingId=${encodeURIComponent(currentTrackingId)}`
+            `/api/billing/status?orderTrackingId=${encodeURIComponent(currentTrackingId)}`
           );
           const statusData = (await res.json()) as {
             completed?: boolean;
@@ -397,7 +348,7 @@ export const SubscriptionBillingModule: React.FC = () => {
     setIsProcessing(true);
     setErrorMessage("");
     try {
-      const res = await fetch("/api/pesapal/checkout", {
+      const res = await fetch("/api/billing/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

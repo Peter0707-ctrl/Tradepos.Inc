@@ -23,6 +23,11 @@ import {
   Warehouse,
 } from "@/types";
 import { en, sw } from "@/locales/translations";
+import {
+  OfflineMutation,
+  readOfflineQueue,
+  writeOfflineQueue,
+} from "@/lib/offlineQueue";
 import { buildEatIsoTimestamp, getEatDateStr } from "@/lib/timezone";
 import { CheckCircle2, AlertCircle, AlertTriangle, Info, X } from "lucide-react";
 
@@ -61,14 +66,6 @@ export interface RegisterBusinessInput {
   name: string;
   type: string;
   location: string;
-}
-
-interface OfflineMutation {
-  id: string;
-  url: string;
-  method: "POST" | "PATCH";
-  body: Record<string, unknown>;
-  createdAt: string;
 }
 
 interface AppContextType {
@@ -210,7 +207,6 @@ interface AppContextType {
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
-const OFFLINE_QUEUE_KEY = "tradepos_offline_queue_v2";
 const LANG_PREF_KEY = "tradepos_lang_pref_v1";
 
 function makeInitialCashRegister(): CashRegister {
@@ -224,26 +220,6 @@ function makeInitialCashRegister(): CashRegister {
     isOpen: true,
     openedAt: `${getEatDateStr(0)} 08:00`,
   };
-}
-
-function readOfflineQueue(): OfflineMutation[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = window.localStorage.getItem(OFFLINE_QUEUE_KEY);
-    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
-    return Array.isArray(parsed) ? (parsed as OfflineMutation[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeOfflineQueue(queue: OfflineMutation[]): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
-  } catch {
-    // Ignore quota failures cleanly
-  }
 }
 
 export function AppProvider({ children }: { children: React.ReactNode }) {

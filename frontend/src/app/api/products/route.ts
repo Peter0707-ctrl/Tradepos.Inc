@@ -199,7 +199,7 @@ export async function PATCH(req: NextRequest) {
     }
 
     await withTenantDb(tenantId, async (client) => {
-      await client.query(
+      const upd = await client.query<{ id: string }>(
         `UPDATE products SET
            name = COALESCE($1, name),
            sku = COALESCE($2, sku),
@@ -215,7 +215,8 @@ export async function PATCH(req: NextRequest) {
            unit = COALESCE($12, unit),
            expiry_date = COALESCE($13, expiry_date),
            image_url = COALESCE($14, image_url)
-         WHERE id = $15 AND tenant_id = $16`,
+         WHERE id = $15 AND tenant_id = $16
+         RETURNING id`,
         [
           body?.name !== undefined ? sanitizeText(body.name, 160) : null,
           body?.sku !== undefined ? sanitizeText(body.sku, 80) : null,
@@ -236,6 +237,10 @@ export async function PATCH(req: NextRequest) {
         ]
       );
 
+      if ((upd.rowCount || 0) === 0) {
+        throw new Error("NOT_FOUND");
+      }
+
       await recordAuditLog(client, {
         tenantId,
         userName: session.name,
@@ -246,7 +251,10 @@ export async function PATCH(req: NextRequest) {
     });
 
     return NextResponse.json({ success: true });
-  } catch {
+  } catch (err: unknown) {
+    if (err instanceof Error && err.message === "NOT_FOUND") {
+      return NextResponse.json({ error: "Bidhaa haijapatikana." }, { status: 404 });
+    }
     return NextResponse.json(
       { error: "Imeshindikana kusasisha bidhaa." },
       { status: 500 }

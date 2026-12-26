@@ -1,5 +1,5 @@
 import { Pool, PoolClient, types } from "pg";
-import { SCHEMA_DDL_SQL, SECURITY_HARDENING_SQL } from "./schemaSql";
+import { runPendingMigrations } from "./migrations";
 
 // Parse PostgreSQL NUMERIC / BIGINT cleanly to JavaScript numbers where safe
 types.setTypeParser(types.builtins.NUMERIC, (val: string) => parseFloat(val));
@@ -78,9 +78,11 @@ export async function ensureDatabaseSchema(): Promise<void> {
     const client = await pool.connect();
     try {
       await client.query("SELECT pg_advisory_lock(94827103)");
-      await client.query(SCHEMA_DDL_SQL);
-      await client.query(SECURITY_HARDENING_SQL);
+      await runPendingMigrations(client);
       await client.query("DELETE FROM sessions WHERE expires_at < NOW()");
+      await client.query(
+        "DELETE FROM rate_limit_hits WHERE updated_at < NOW() - INTERVAL '2 days'"
+      );
       globalForDb.__tradeposSchemaReady = true;
     } catch (err) {
       globalForDb.__tradeposSchemaPromise = undefined;
@@ -161,16 +163,26 @@ export async function withSystemDb<T>(
   }
 }
 
-export async function checkDatabaseHealth(): Promise<{ connected: boolean; latencyMs: number }> {
+export async function checkDatabaseHealth(): Promise<{
+  connected: boolean;
+  latencyMs: number;
+  schemaRevision: string | null;
+}> {
   const started = Date.now();
   try {
     if (!isDatabaseConfigured()) {
-      return { connected: false, latencyMs: 0 };
+      return { connected: false, latencyMs: 0, schemaRevision: null };
     }
     await ensureDatabaseSchema();
-    await getPool().query("SELECT 1 AS ok");
-    return { connected: true, latencyMs: Date.now() - started };
+    const res = await getPool().query<{ version: string }>(
+      `SELECT version FROM schema_migrations ORDER BY applied_at DESC, version DESC LIMIT 1`
+    );
+    return {
+      connected: true,
+      latencyMs: Date.now() - started,
+      schemaRevision: res.rows[0]?.version || null,
+    };
   } catch {
-    return { connected: false, latencyMs: Date.now() - started };
+    return { connected: false, latencyMs: Date.now() - started, schemaRevision: null };
   }
 }

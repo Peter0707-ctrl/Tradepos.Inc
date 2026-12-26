@@ -23,7 +23,7 @@ export async function PATCH(req: NextRequest) {
           `SELECT id FROM branches WHERE tenant_id = $1 ORDER BY is_main DESC, created_at ASC LIMIT 1`,
           [tenantId]
         );
-        branchId = br.rows[0]?.id || "br-01";
+        branchId = br.rows[0]?.id || "";
       }
 
       const regId = `${tenantId}:${branchId}:${businessDate}`;

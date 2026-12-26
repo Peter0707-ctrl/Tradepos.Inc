@@ -2,15 +2,14 @@ import { randomUUID } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
   attachSessionCookie,
-  checkPersistentRateLimit,
   createServerSession,
   getClientIp,
   hashSecret,
-  recordPersistentFailedAttempt,
 } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { isDatabaseConfigured, withSystemDb } from "@/lib/db";
 import { normalizePlan } from "@/lib/pricing";
+import { checkWindowRateLimit } from "@/lib/rateLimit";
 import { getEatDateStr } from "@/lib/timezone";
 import { verifyTurnstileToken } from "@/lib/turnstile";
 import { sanitizeText } from "@/lib/validate";
@@ -26,14 +25,16 @@ export async function POST(req: NextRequest) {
 
     const clientIp = getClientIp(req);
     const rateKey = `register:${clientIp}`;
-    const limit = await checkPersistentRateLimit(rateKey);
+    const limit = await checkWindowRateLimit(rateKey, 5, 15 * 60);
     if (limit.blocked) {
       return NextResponse.json(
         { error: "Maombi mengi ya usajili. Tafadhali subiri dakika chache." },
-        { status: 429 }
+        {
+          status: 429,
+          headers: { "Retry-After": String(limit.retryAfterSeconds) },
+        }
       );
     }
-    await recordPersistentFailedAttempt(rateKey, 5, 15);
 
     const body = await req.json().catch(() => null);
     const turnstileOk = await verifyTurnstileToken({

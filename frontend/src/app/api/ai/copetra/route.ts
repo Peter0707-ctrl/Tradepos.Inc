@@ -1,11 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import {
-  checkPersistentRateLimit,
-  getAuthenticatedSession,
-  getClientIp,
-  recordPersistentFailedAttempt,
-} from "@/lib/auth";
+import { getAuthenticatedSession, getClientIp } from "@/lib/auth";
 import { withTenantDb } from "@/lib/db";
+import { checkWindowRateLimit } from "@/lib/rateLimit";
 
 interface StoreContextPayload {
   business?: { name?: string; currency?: string };
@@ -42,14 +38,16 @@ export async function POST(req: NextRequest) {
 
     const clientIp = getClientIp(req);
     const rateKey = `ai:${session.userId}:${clientIp}`;
-    const limit = await checkPersistentRateLimit(rateKey);
+    const limit = await checkWindowRateLimit(rateKey, 30, 5 * 60);
     if (limit.blocked) {
       return NextResponse.json(
         { error: "Umetuma maombi mengi kwa haraka. Tafadhali subiri kidogo." },
-        { status: 429 }
+        {
+          status: 429,
+          headers: { "Retry-After": String(limit.retryAfterSeconds) },
+        }
       );
     }
-    await recordPersistentFailedAttempt(rateKey, 30, 5);
 
     const body = await req.json().catch(() => null);
     const message = String(body?.message || body?.query || "").trim().slice(0, 1500);
