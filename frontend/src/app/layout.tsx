@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import Script from "next/script";
 import "./globals.css";
 import { DynamicBackground } from "@/components/DynamicBackground";
+import { NewYearWishes2027 } from "@/components/NewYearWishes2027";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://crestpos.business"),
@@ -125,6 +126,7 @@ export default function RootLayout({
         <DynamicBackground />
         
         {/* Main Content */}
+        <NewYearWishes2027 />
         <div className="relative z-10 min-h-screen">
           {children}
         </div>

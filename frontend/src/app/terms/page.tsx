@@ -95,7 +95,7 @@ export default function TermsPage() {
           </div>
 
           <div className="pt-6 border-t border-[#EEF4E5] flex justify-between items-center">
-            <span className="text-xs text-[#63795A]">© 2026 TradePOS. Haki zote zimehifadhiwa.</span>
+            <span className="text-xs text-[#63795A]">© 2027 TradePOS. Haki zote zimehifadhiwa.</span>
             <Link
               href="/"
               className="px-5 py-2.5 rounded-xl bg-[#E1FFAC] text-[#192E09] font-black text-xs hover:bg-[#D5F98A] transition shadow-xs"

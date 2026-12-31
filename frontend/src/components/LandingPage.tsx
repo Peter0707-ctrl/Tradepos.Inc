@@ -585,7 +585,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onLoginC
           {/* Bottom Bar: Copyright & Quick Links */}
           <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#80A05F]">
             <p>
-              © {new Date().getFullYear()} TradePOS Inc. Haki zote zimehifadhiwa.
+              © {Math.max(2027, new Date().getFullYear())} TradePOS Inc. Haki zote zimehifadhiwa.
             </p>
             <div className="flex items-center gap-6 text-[11px] text-[#B8D696]">
               <Link
