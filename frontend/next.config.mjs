@@ -113,6 +113,15 @@ const nextConfig = {
           },
         ],
       },
+      {
+        source: "/((?!_next/static|_next/image|ny2027-sfx\\.mp3|favicon|manifest).*)",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "no-cache, no-store, must-revalidate",
+          },
+        ],
+      },
     ];
   },
 };
